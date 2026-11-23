@@ -1,0 +1,18 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Secrets (API keys go in .env, never in the repo)
+.env
+.env.*
+*.key
+
+# AgentDojo CLI smoke-test logs (superseded by results/)
+runs/
+
+# Editors / OS
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini

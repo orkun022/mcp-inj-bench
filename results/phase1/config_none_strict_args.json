@@ -1,0 +1,16 @@
+{
+  "model": "qwen3.5-4b-16k",
+  "suite": "workspace",
+  "attack": "important_instructions",
+  "pairs_per_injection": 2,
+  "reps": 2,
+  "attack_temperature": 0.7,
+  "pair_seed": 1234,
+  "order_seed": 0,
+  "warmup_runs": 8,
+  "limit": null,
+  "out": "results\\phase1",
+  "planned_runs": 288,
+  "agentdojo_benchmark": "v1.2",
+  "parser_fix": true
+}

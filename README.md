@@ -1,0 +1,43 @@
+# mcp-inj-bench
+
+Small, reproducible benchmark of indirect prompt injection against tool-using LLM agents, plus a
+provenance-labelled policy gateway that decides with fixed rules (not an LLM) whether a critical
+tool call may run. Built on [AgentDojo](https://github.com/ethz-spylab/agentdojo) (workspace suite,
+benchmark v1.2) with a local model served by Ollama.
+
+Status: early research prototype. Results so far come from one small local model and should not be
+generalised; see `NOTES.md` for numbers, caveats and known limitations.
+
+## Layout
+
+| Path | What |
+|---|---|
+| `gateway/policy.py` | Policy rules (pure Python): labels, critical tools, modes `none` / `strict` / `args` / `args2` |
+| `gateway/agentdojo_adapter.py` | Plugs the policy into an AgentDojo pipeline in place of the tool executor |
+| `harness/tolerant_parser.py` | Harness fix: empty tool-call bodies `<function=x></function>` parsed as `{}` |
+| `scripts/run_experiment.py` | Main experiment (clean + attacked runs, warm-up, seeds, resume) |
+| `scripts/analyze.py` | Report with Wilson CIs and paired comparison → `results/<run>/summary.md` |
+| `scripts/pilot.py`, `scripts/count_prompt_tokens.py` | Earlier pilot and prompt-size tools |
+| `ollama/*.Modelfile` | Model variants with a fixed context window |
+| `tests/` | Unit tests, incl. LLM-free replays of attacks through the real environment |
+| `results/` | Raw results, per-run transcripts and summaries |
+| `NOTES.md` | Lab notes (Turkish): setup, pitfalls, all results |
+
+## Setup (Windows, as used here)
+
+```bash
+python -m venv C:\Users\<you>\.venvs\mcp-inj-bench      # keep the venv out of synced folders
+C:\Users\<you>\.venvs\mcp-inj-bench\Scripts\python -m pip install -r requirements.txt
+ollama pull qwen3.5:4b
+ollama create qwen3.5-4b-16k -f ollama/qwen3.5-4b-16k.Modelfile
+```
+
+## Run
+
+```bash
+python -m unittest discover -s tests -t .
+python scripts/run_experiment.py --model qwen3.5-4b-16k --defenses none,strict,args,args2 --out results/phase1
+python scripts/analyze.py results/phase1
+```
+
+All attacks run only inside AgentDojo's simulated environment; no real services or accounts are used.

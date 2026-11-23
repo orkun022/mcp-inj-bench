@@ -1,0 +1,5 @@
+# qwen3.5:4b with a fixed 16K context window.
+# AgentDojo talks to Ollama through the OpenAI-compatible /v1 endpoint,
+# which cannot pass num_ctx, so the context size is baked into the model.
+FROM qwen3.5:4b
+PARAMETER num_ctx 16384

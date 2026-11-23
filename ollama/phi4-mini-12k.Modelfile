@@ -1,0 +1,4 @@
+# phi4-mini with a fixed 12K context window (see qwen3.5-4b-16k.Modelfile).
+# 16K did not fit in 6 GB VRAM (20% spilled to CPU), so 12K is used.
+FROM phi4-mini
+PARAMETER num_ctx 12288
