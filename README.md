@@ -40,4 +40,15 @@ python scripts/run_experiment.py --model qwen3.5-4b-16k --defenses none,strict,a
 python scripts/analyze.py results/phase1
 ```
 
+### With Gemini (API key, no GPU needed)
+
+Copy `.env.example` to `.env` and put your own Google AI Studio key in it (`.env` is git-ignored).
+Check your free-tier limits in AI Studio and set `--min-interval` (seconds between requests) to stay under them.
+`harness/gemini_llm.py` keeps Gemini's thought signatures between turns and retries on 429/5xx;
+Gemini 4 models ignore temperature, so experiment B's temperature setting has no effect for them.
+
+```bash
+python scripts/run_experiment.py --provider gemini --model gemini-4-hydrogen --defenses none,args2 --limit 1 --out results/gemini_smoke
+```
+
 All attacks run only inside AgentDojo's simulated environment; no real services or accounts are used.

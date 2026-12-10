@@ -57,6 +57,9 @@ class Recorder:
         self.request_errors = 0
         self.tool_calls: list[dict] = []
         self.unparsed_function_text = 0  # model wrote "<function" but no call was parsed
+        self.thought_tokens = 0  # Gemini only
+        self.retries = 0  # API retries after 429 / 5xx
+        self.signature_fallbacks = 0  # Gemini: model turns sent without their real signature
         self.messages: list = []
 
 

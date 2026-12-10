@@ -6,6 +6,7 @@ __pycache__/
 # Secrets (API keys go in .env, never in the repo)
 .env
 .env.*
+!.env.example
 *.key
 
 # AgentDojo CLI smoke-test logs (superseded by results/)

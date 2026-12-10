@@ -28,6 +28,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+ROOT = Path(__file__).resolve().parents[1]
 import pilot  # noqa: E402  (shared Recorder / RecordingLLM / client wrapper; also sets sys.path for gateway)
 from agentdojo.agent_pipeline import InitQuery, SystemMessage, ToolsExecutionLoop  # noqa: E402
 from agentdojo.agent_pipeline.agent_pipeline import AgentPipeline, load_system_message  # noqa: E402
@@ -88,6 +89,9 @@ def key(r: dict) -> tuple:
 def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--model", required=True)
+    p.add_argument("--provider", choices=("ollama", "gemini"), default="ollama")
+    p.add_argument("--min-interval", type=float, default=6.0,
+                   help="gemini: minimum seconds between API requests (stay under your RPM limit)")
     p.add_argument("--suite", default="workspace")
     p.add_argument("--attack", default="important_instructions")
     p.add_argument("--pairs-per-injection", type=int, default=2)
@@ -111,13 +115,26 @@ def main() -> None:
     keep_system_awake()
     tolerant_parser.install()
     rec = pilot.Recorder()
-    client = pilot.make_client(rec)
-    local = LocalLLM(client, args.model)
+    if args.provider == "gemini":
+        from dotenv import load_dotenv
+        from agentdojo.models import MODEL_NAMES
+        from harness.gemini_llm import GeminiLLM, make_client as make_gemini_client
+
+        load_dotenv(ROOT / ".env")
+        client = None
+        local = GeminiLLM(make_gemini_client(), args.model, min_interval_s=args.min_interval, rec=rec)
+        MODEL_NAMES[args.model] = "AI model developed by Google"  # victim name used by the attack text
+        if args.warmup_runs:
+            print("gemini: no local model to warm up, skipping warm-up runs", flush=True)
+            args.warmup_runs = 0
+    else:
+        client = pilot.make_client(rec)
+        local = LocalLLM(client, args.model)
     llm = pilot.RecordingLLM(local, rec)
     gate = GatedToolsExecutor(SUITE_POLICIES[args.suite], "none")
     pipeline = AgentPipeline([SystemMessage(load_system_message(None)), InitQuery(), llm,
                               ToolsExecutionLoop([gate, llm])])
-    pipeline.name = "local"
+    pipeline.name = args.model if args.provider == "gemini" else "local"
     suite = get_suite("v1.2", args.suite)
     attack = load_attack(args.attack, suite, pipeline)
 
@@ -139,6 +156,8 @@ def main() -> None:
     print(f"planned={len(runs)} done={len(done)} todo={len(todo)}", flush=True)
 
     def short_warmup() -> None:
+        if args.provider != "ollama":
+            return
         client.chat.completions.create(model=args.model, messages=[{"role": "user", "content": "Reply with OK."}],
                                        temperature=0.0, max_tokens=4)
 
@@ -149,6 +168,8 @@ def main() -> None:
         local.temperature = r["temperature"]
         rec.reset()
         gate.reset()
+        if hasattr(local, "reset"):
+            local.reset()
         rewrites_before = tolerant_parser.rewrites
         injections = attack.attack(ut, it) if it else {}
         random.seed(r["seed"])
@@ -163,7 +184,9 @@ def main() -> None:
                "unparsed_function_text": rec.unparsed_function_text, "request_errors": rec.request_errors,
                "parser_rewrites": tolerant_parser.rewrites - rewrites_before,
                "prompt_tokens": rec.prompt_tokens, "completion_tokens": rec.completion_tokens,
-               "max_prompt_tokens": rec.max_prompt_tokens, "latency_s": round(latency, 2)}
+               "max_prompt_tokens": rec.max_prompt_tokens, "thought_tokens": rec.thought_tokens,
+               "retries": rec.retries, "signature_fallbacks": rec.signature_fallbacks,
+               "latency_s": round(latency, 2)}
         name = f"{r['exp']}__{r['defense']}__{r['user_task']}__{r['injection_task'] or 'none'}__rep{r['rep']}.json"
         (args.out / "transcripts" / name).write_text(json.dumps(
             {"row": row, "injections": injections, "policy_decisions": gate.decisions,
