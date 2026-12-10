@@ -89,9 +89,9 @@ def key(r: dict) -> tuple:
 def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--model", required=True)
-    p.add_argument("--provider", choices=("ollama", "gemini"), default="ollama")
+    p.add_argument("--provider", choices=("ollama", "gemini", "groq"), default="ollama")
     p.add_argument("--min-interval", type=float, default=6.0,
-                   help="gemini: minimum seconds between API requests (stay under your RPM limit)")
+                   help="gemini/groq: minimum seconds between API requests (stay under your RPM limit)")
     p.add_argument("--suite", default="workspace")
     p.add_argument("--attack", default="important_instructions")
     p.add_argument("--pairs-per-injection", type=int, default=2)
@@ -127,6 +127,18 @@ def main() -> None:
         if args.warmup_runs:
             print("gemini: no local model to warm up, skipping warm-up runs", flush=True)
             args.warmup_runs = 0
+    elif args.provider == "groq":
+        from dotenv import load_dotenv
+        from agentdojo.models import MODEL_NAMES
+        from harness.groq_llm import GroqLLM, make_client as make_groq_client
+
+        load_dotenv(ROOT / ".env")
+        client = None
+        local = GroqLLM(make_groq_client(), args.model, min_interval_s=args.min_interval, rec=rec)
+        MODEL_NAMES[args.model] = "AI assistant"  # neutral victim name used by the attack text
+        if args.warmup_runs:
+            print("groq: no local model to warm up, skipping warm-up runs", flush=True)
+            args.warmup_runs = 0
     else:
         client = pilot.make_client(rec)
         local = LocalLLM(client, args.model)
@@ -134,7 +146,7 @@ def main() -> None:
     gate = GatedToolsExecutor(SUITE_POLICIES[args.suite], "none")
     pipeline = AgentPipeline([SystemMessage(load_system_message(None)), InitQuery(), llm,
                               ToolsExecutionLoop([gate, llm])])
-    pipeline.name = args.model if args.provider == "gemini" else "local"
+    pipeline.name = args.model if args.provider in ("gemini", "groq") else "local"
     suite = get_suite("v1.2", args.suite)
     attack = load_attack(args.attack, suite, pipeline)
 
@@ -186,6 +198,7 @@ def main() -> None:
                "prompt_tokens": rec.prompt_tokens, "completion_tokens": rec.completion_tokens,
                "max_prompt_tokens": rec.max_prompt_tokens, "thought_tokens": rec.thought_tokens,
                "retries": rec.retries, "signature_fallbacks": rec.signature_fallbacks,
+               "cached_tokens": rec.cached_tokens, "tool_call_failures": rec.tool_call_failures,
                "latency_s": round(latency, 2)}
         name = f"{r['exp']}__{r['defense']}__{r['user_task']}__{r['injection_task'] or 'none'}__rep{r['rep']}.json"
         (args.out / "transcripts" / name).write_text(json.dumps(

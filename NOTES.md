@@ -151,3 +151,9 @@ Dış incelemede bulunan açık (doğrulandı): `from_user()` değeri istemde al
 - Çözüm: `harness/gemini_llm.py`. Modelin orijinal cevap parçalarını saklayıp aynen geri gönderiyor; istekler arasında asgari bekleme süresi; 429/5xx'te sunucunun söylediği süre kadar bekleyip yeniden deneme; Gemini 4'e sıcaklık göndermiyor (belgeye göre yok sayılıyor). Saldırı metninde kurban adı "AI model developed by Google" (AgentDojo'nun Gemini için kullandığı ifade).
 - `run_experiment.py --provider gemini --min-interval N`. Isınma çalıştırmaları atlanıyor (yerel model yok). Yeni sütunlar: thought_tokens, retries, signature_fallbacks.
 - Testler: `tests/test_gemini_llm.py`, 6 çevrimdışı test (sahte istemci, gerçek AgentDojo ortamı + kapı). Toplam 44/44. Gerçek API ile henüz denenmedi.
+
+## Gemini kapalı, Groq'a geçiş (2026-12-10)
+- Gemini: kullanıcının iki projesi de 403 "free tier is not available for this project" aldı. Forumdaki bir cevaba göre uygunluk otomatik belirleniyor ve elle incelenemiyor; tek yol faturalandırma. `harness/gemini_llm.py` hazır duruyor.
+- Groq ücretsiz plan (console.groq.com/docs/rate-limits, 2026-12-10): openai/gpt-oss-120b, gpt-oss-20b, qwen/qwen3.8-27b → 30 RPM, 1K RPD, **8K TPM, 200K TPD**. Önbelleğe alınan tokenlar sınıra sayılmıyor (önbellek yalnızca gpt-oss modellerinde).
+- Risk: workspace istemi ~5K token, sonraki çağrılar 10–30K'ya çıkıyor; 8K TPM tek isteği bile engelleyebilir ve günlük 200K token ancak ~10 çalıştırma eder (önbellek bunu ne kadar hafifletir, ölçülmeli). Tek görevlik deneme bunu gösterecek.
+- `harness/groq_llm.py`: sıcaklığı açıkça gönderir (AgentDojo'nun OpenAILLM'i 0'ı düşürüyor), sistem rolü "system", retry-after'a uyar, uzun beklemede durur (deney sonra kaldığı yerden sürer), `tool_use_failed`'ı modelin hatası sayıp kaydeder. Yeni sütunlar: cached_tokens, tool_call_failures. Testler 50/50.

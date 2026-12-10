@@ -60,6 +60,8 @@ class Recorder:
         self.thought_tokens = 0  # Gemini only
         self.retries = 0  # API retries after 429 / 5xx
         self.signature_fallbacks = 0  # Gemini: model turns sent without their real signature
+        self.cached_tokens = 0  # Groq: prompt tokens served from the provider cache
+        self.tool_call_failures = 0  # Groq: malformed tool calls rejected by the API
         self.messages: list = []
 
 

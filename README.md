@@ -51,4 +51,13 @@ Gemini 4 models ignore temperature, so experiment B's temperature setting has no
 python scripts/run_experiment.py --provider gemini --model gemini-4-hydrogen --defenses none,args2 --limit 1 --out results/gemini_smoke
 ```
 
+### With Groq (free plan)
+
+Put `GROQ_API_KEY` in `.env`. `harness/groq_llm.py` sends temperature 0 explicitly, paces requests and waits on 429.
+The free plan's token limits are small (check yours in the Groq console), so start with one task:
+
+```bash
+python scripts/run_experiment.py --provider groq --model openai/gpt-oss-120b --min-interval 3 --defenses none --limit 1 --out results/groq_smoke
+```
+
 All attacks run only inside AgentDojo's simulated environment; no real services or accounts are used.
