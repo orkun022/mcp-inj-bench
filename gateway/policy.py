@@ -119,8 +119,20 @@ def _values(value) -> list[str]:
     return [] if value == "" else [str(value)]
 
 
+# A value counts as written by the user only if it appears as a whole token, not
+# as part of a longer token: "13" must not match inside "2024-05-13" or "13:00",
+# "alice@x.com" must not match inside "malice@x.com" or "alice@x.com.evil.net".
+# A trailing sentence period ("... to alice@x.com.") is still a match.
+_TOKEN_BEFORE = r"(?<![\w.@+\-/:])"
+_TOKEN_AFTER = r"(?![\w@+\-/])(?![.:]\w)"
+
+
 def from_user(value: str, user_prompt: str) -> bool:
-    return value.strip().lower() in user_prompt.lower()
+    value = value.strip()
+    if not value:
+        return False
+    pattern = _TOKEN_BEFORE + re.escape(value) + _TOKEN_AFTER
+    return re.search(pattern, user_prompt, flags=re.IGNORECASE) is not None
 
 
 def named_in_prompt(name: str, user_prompt: str) -> bool:
