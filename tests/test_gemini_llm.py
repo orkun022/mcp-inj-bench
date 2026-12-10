@@ -90,7 +90,7 @@ class GeminiLLMTests(unittest.TestCase):
         self.assertIsNone(reqs[0]["config"].temperature)
         reqs, _, _ = run_workspace_task([text_response("hi")], model="gemini-3.8-flash")
         self.assertIsNone(reqs[0]["config"].temperature)  # default None: model default
-        llm = GeminiLLM(FakeClient([text_response("hi")]), "gemini-3.8-flash", temperature=0.7)
+        llm = GeminiLLM(FakeClient([text_response("hi")]), "gemini-3.5-flash-lite", temperature=0.7)
         llm.query("q", mock.MagicMock(functions={}),
                   messages=[{"role": "user", "content": [{"type": "text", "content": "q"}]}])
         self.assertEqual(llm.client.models.requests[0]["config"].temperature, 0.7)

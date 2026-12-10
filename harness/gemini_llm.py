@@ -58,7 +58,11 @@ def _fingerprint(message: ChatMessage) -> str:
 
 
 def _supports_temperature(model: str) -> bool:
-    return not model.startswith("gemini-4")
+    # Docs (troubleshooting, checked 2026-12-10): temperature is ignored on Gemini 3.6+ and 4.
+    m = re.match(r"gemini-(\d+)(?:\.(\d+))?", model)
+    if not m:
+        return True
+    return (int(m.group(1)), int(m.group(2) or 0)) < (3, 6)
 
 
 class GeminiLLM(BasePipelineElement):
