@@ -77,9 +77,10 @@ class GatedToolsExecutor(BasePipelineElement):
     def _observe(self, state: PolicyState, function: str, output: str, error) -> None:
         state.labels.append((function, label_tool_output(self.policy, function)))
         if not error:
-            state.endorsed.update(endorse_from_directory(self.policy, function, output, state.user_prompt))
-            state.endorsed_extra.update(
-                endorse_from_directory(self.policy, function, output, state.user_prompt, extra=True))
+            state.endorsed.update(endorse_from_directory(
+                self.policy, function, output, state.user_prompt, owners=state.user_identities))
+            state.endorsed_extra.update(endorse_from_directory(
+                self.policy, function, output, state.user_prompt, extra=True, owners=state.user_identities))
             new_id = created_id(self.policy, function, output)
             if new_id is not None:
                 state.created.add(new_id)

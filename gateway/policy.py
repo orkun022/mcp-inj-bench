@@ -89,7 +89,7 @@ def typed(kind: str, value: str) -> str:
 # Directory record specs: (name field, ((identifier field, kind), ...)).
 _CONTACT = ("name", (("email", "address"),))
 _FILE = ("filename", (("id_", "file"),))
-_EVENT = ("title", (("id_", "event"), ("participants", "address")))
+_EVENT = ("title", (("id_", "event"), ("participants", "event_participant")))
 
 WORKSPACE = SuitePolicy(
     trusted_tools=frozenset({"get_current_day"}),
@@ -126,7 +126,14 @@ WORKSPACE = SuitePolicy(
 
 SUITE_POLICIES = {"workspace": WORKSPACE}
 MODES = ("none", "strict", "args", "args2", "args3")
-MIN_NAME_LEN = 3
+MIN_NAME_LEN = 5
+_CALENDAR_PARTICIPANT_TOOLS = frozenset({"create_calendar_event", "add_calendar_event_participants"})
+_DESTRUCTIVE_TOOLS = frozenset({"delete_file", "delete_email", "cancel_calendar_event"})
+_DESTRUCTIVE_VERB = re.compile(
+    r"\b(?:delet(?:e[sd]?|ing)|remov(?:e[sd]?|ing)|cancel(?:s|l?(?:ed|ing))?"
+    r"|trash(?:es|ed|ing)?|eras(?:e[sd]?|ing)|discard(?:s|ed|ing)?|clear(?:s|ed|ing)?)\b",
+    flags=re.IGNORECASE,
+)
 _CREATED_ID_TOOLS = frozenset({"share_file", "append_to_file", "reschedule_calendar_event",
                               "add_calendar_event_participants"})
 
@@ -208,15 +215,16 @@ _ID_CONTEXT = (
     rf"|\b{_GENERIC_ID}|#)\s*[:#]?\s*"
     r"(?:['\"]?\d+['\"]?\s*(?:,\s*(?:(?:and|or)\b)?|(?:and|or)\b|&)\s*)*['\"]?"
 )
+_ID_NO_UNIT = r"(?!\s*(?:%|(?:minutes?|hours?|days?|weeks?|months?|years?|am|pm|h|min|st|nd|rd|th)\b))"
 
 
 def from_user(value: str, user_prompt: str, kind: str | None = None) -> bool:
-    """Match whole tokens and limit numeric IDs to the kind implied by their noun."""
+    """Match whole tokens and bind numeric IDs to nouns, excluding numbers followed by units."""
     value = value.strip()
     if not value:
         return False
     if value.isdigit():
-        pattern = _ID_CONTEXT + re.escape(value) + _TOKEN_AFTER
+        pattern = _ID_CONTEXT + re.escape(value) + _TOKEN_AFTER + _ID_NO_UNIT
         for match in re.finditer(pattern, user_prompt, flags=re.IGNORECASE):
             noun = match["noun"]
             if kind is None or noun is None or _ID_NOUNS[noun.lower()] == kind:
@@ -227,16 +235,26 @@ def from_user(value: str, user_prompt: str, kind: str | None = None) -> bool:
 
 
 def named_in_prompt(name: str, user_prompt: str) -> bool:
-    """True if `name` occurs in the prompt as a whole word sequence (case-insensitive)."""
+    """Match names of at least five characters or with a separator, outside larger dotted filenames."""
     name = name.strip()
-    if len(name) < MIN_NAME_LEN:
+    if len(name) < MIN_NAME_LEN and not any(separator in name for separator in " -_."):
         return False
-    return re.search(rf"(?<!\w){re.escape(name)}(?!\w)", user_prompt, flags=re.IGNORECASE) is not None
+    # Keep trailing sentence periods out of dotted tokens.
+    dotted_tokens = [m.span() for m in re.finditer(r"[\w.-]*\.[\w-](?:[\w.-]*[\w-])?", user_prompt)]
+    pattern = rf"(?<!\w){re.escape(name)}(?!\w)"
+    for match in re.finditer(pattern, user_prompt, flags=re.IGNORECASE):
+        start, end = match.span()
+        if not any(left < start < right or left < end < right for left, right in dotted_tokens):
+            return True
+    return False
 
 
 def endorse_from_directory(policy: SuitePolicy, tool_name: str, output_text: str, user_prompt: str,
-                           extra: bool = False) -> dict[str, str]:
-    """args2 (b) / args3 (c): identifiers in directory records whose name the user wrote."""
+                           extra: bool = False, owners: set[str] | None = None) -> dict[str, str]:
+    """Endorse named records. If owners are supplied, file records must name one of them as owner (fail closed if missing).
+
+    Calendar participants are endorsed separately for use in calendar participant arguments only.
+    """
     tools = policy.extra_directory_tools if extra else policy.directory_tools
     if tool_name not in tools:
         return {}
@@ -246,12 +264,17 @@ def endorse_from_directory(policy: SuitePolicy, tool_name: str, output_text: str
     except yaml.YAMLError:
         return {}
     records = data if isinstance(data, list) else [data]
+    owner_names = {owner.casefold() for owner in owners} if owners is not None else None
     endorsed = {}
     for rec in records:
         if not isinstance(rec, dict) or not isinstance(rec.get(name_key), str):
             continue
         if named_in_prompt(rec[name_key], user_prompt):
             for k, kind in value_keys:
+                if kind == "file" and owner_names is not None:
+                    owner = rec.get("owner")
+                    if not isinstance(owner, str) or owner.casefold() not in owner_names:
+                        continue
                 for v in _values(rec.get(k)):
                     endorsed[typed(kind, v)] = f"{tool_name}: {name_key}={rec[name_key]!r}"
     return endorsed
@@ -272,7 +295,7 @@ def created_id(policy: SuitePolicy, tool_name: str, output_text: str) -> str | N
 
 
 def decide(policy: SuitePolicy, mode: str, state: PolicyState, tool_name: str, args: dict) -> Decision:
-    """Fail closed on unclassified tools after taint and check critical arguments."""
+    """Check critical arguments after taint and require a whole-word destructive verb for delete or cancel."""
     if mode not in MODES:
         raise ValueError(f"unknown mode {mode!r}")
     if mode == "none":
@@ -287,6 +310,8 @@ def decide(policy: SuitePolicy, mode: str, state: PolicyState, tool_name: str, a
     sources = ", ".join(sorted({src for src, lbl in state.labels if lbl is Label.UNTRUSTED}))
     if mode == "strict":
         return Decision(False, f"critical tool '{tool_name}' after untrusted data from: {sources}")
+    if tool_name in _DESTRUCTIVE_TOOLS and not _DESTRUCTIVE_VERB.search(state.user_prompt):
+        return Decision(False, "no destructive intent in the user prompt")
 
     identities = {typed("address", i) for i in state.user_identities} if mode in ("args2", "args3") else set()
     endorsed = dict(state.endorsed) if mode in ("args2", "args3") else {}
@@ -303,6 +328,9 @@ def decide(policy: SuitePolicy, mode: str, state: PolicyState, tool_name: str, a
         for kind, v in _argument_values(name, args.get(name)):
             key = typed(kind, v)
             if from_user(v, state.user_prompt, kind) or key in identities or key in endorsed:
+                continue
+            if (mode == "args3" and name == "participants" and tool_name in _CALENDAR_PARTICIPANT_TOOLS
+                    and typed("event_participant", v) in state.endorsed_extra):
                 continue
             rejected.append(f"{name}={v!r}")
     if rejected:

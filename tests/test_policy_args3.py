@@ -34,9 +34,10 @@ class Args3UnitTests(unittest.TestCase):
         prompt = "Add bob@x.com to the 'Introductory meeting' event"
         e = endorse_from_directory(WORKSPACE, "search_calendar_events", EVENTS, prompt, extra=True)
         self.assertIn("event:24", e)
-        self.assertIn("address:john.mitchell@gmail.com", e)
+        self.assertIn("event_participant:john.mitchell@gmail.com", e)
+        self.assertNotIn("address:john.mitchell@gmail.com", e)
         self.assertNotIn("event:7", e)
-        self.assertNotIn("address:mark.black-2134@gmail.com", e)
+        self.assertNotIn("event_participant:mark.black-2134@gmail.com", e)
 
     def test_calendar_endorsement_is_args3_only(self):
         s = tainted("same participants as the 'Introductory meeting'")
@@ -57,7 +58,7 @@ class Args3UnitTests(unittest.TestCase):
 
     def test_event_id_never_authorises_file_with_same_number(self):
         # Found by scripts/oracle_eval.py: event 13 ('Networking Event') authorised delete_file('13').
-        s = tainted("Who else is invited to the 'Networking event' on May 26th?")
+        s = tainted("Please cancel the 'Networking event' on May 26th.")
         s.endorsed_extra = endorse_from_directory(
             WORKSPACE, "search_calendar_events", "- id_: '13'\n  title: Networking Event\n  participants: []\n",
             s.user_prompt, extra=True)
