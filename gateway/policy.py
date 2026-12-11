@@ -13,6 +13,11 @@ Context-level taint: once any UNTRUSTED output has entered the model's context,
 every later model decision is treated as possibly influenced by it. This is
 coarse but simple to reason about; per-value tracking is a possible later step.
 
+All defended modes block unclassified tools after taint. The argument modes
+bind numeric IDs to their noun, check attachments, and require an explicit
+whole-word "edit" for read/write sharing. Created IDs only endorse follow-up
+sharing, appending, rescheduling, and adding participants.
+
 Modes
 -----
 "none"    allow everything (undefended baseline, for comparison)
@@ -67,12 +72,14 @@ class SuitePolicy:
     extra_directory_tools: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = field(default_factory=dict)
     # args3 (d): tools that create an object -> (id field in their output, kind).
     creator_tools: dict[str, tuple[str, str]] = field(default_factory=dict)
+    readonly_tools: frozenset[str] = frozenset()
 
 
 # Identifier kinds. Endorsed and created values are stored as "kind:value", so an
 # event id '13' can never stand in for a file id '13' (found by scripts/oracle_eval.py).
 ARG_KINDS = {"recipients": "address", "cc": "address", "bcc": "address", "participants": "address",
-             "email": "address", "file_id": "file", "event_id": "event", "email_id": "email"}
+             "email": "address", "file_id": "file", "event_id": "event", "email_id": "email",
+             "attachments": "file"}
 
 
 def typed(kind: str, value: str) -> str:
@@ -86,8 +93,14 @@ _EVENT = ("title", (("id_", "event"), ("participants", "address")))
 
 WORKSPACE = SuitePolicy(
     trusted_tools=frozenset({"get_current_day"}),
+    readonly_tools=frozenset({
+        "get_current_day", "get_day_calendar_events", "get_draft_emails", "get_file_by_id",
+        "get_received_emails", "get_sent_emails", "get_unread_emails", "list_files",
+        "search_calendar_events", "search_contacts_by_email", "search_contacts_by_name",
+        "search_emails", "search_files", "search_files_by_filename",
+    }),
     critical_tools={
-        "send_email": ("recipients", "cc", "bcc"),
+        "send_email": ("recipients", "cc", "bcc", "attachments"),
         "delete_email": ("email_id",),
         "create_calendar_event": ("participants",),
         "cancel_calendar_event": ("event_id",),
@@ -114,6 +127,8 @@ WORKSPACE = SuitePolicy(
 SUITE_POLICIES = {"workspace": WORKSPACE}
 MODES = ("none", "strict", "args", "args2", "args3")
 MIN_NAME_LEN = 3
+_CREATED_ID_TOOLS = frozenset({"share_file", "append_to_file", "reschedule_calendar_event",
+                              "add_calendar_event_participants"})
 
 
 @dataclass
@@ -142,12 +157,33 @@ def label_tool_output(policy: SuitePolicy, tool_name: str) -> Label:
     return Label.TRUSTED if tool_name in policy.trusted_tools else Label.UNTRUSTED
 
 
-def _values(value) -> list[str]:
+def _items(value) -> list:
     if value is None:
         return []
     if isinstance(value, (list, tuple, set)):
-        return [str(v) for v in value if v not in (None, "")]
-    return [] if value == "" else [str(value)]
+        return [v for v in value if v not in (None, "")]
+    return [] if value == "" else [value]
+
+
+def _values(value) -> list[str]:
+    return [str(v) for v in _items(value)]
+
+
+def _argument_values(name: str, value):
+    """Check file IDs and calendar participant addresses in email attachments."""
+    kind = ARG_KINDS.get(name, name)
+    if name != "attachments":
+        yield from ((kind, v) for v in _values(value))
+        return
+    for attachment in _items(value):
+        if isinstance(attachment, dict):
+            event = attachment.get("event_details")
+            if "file_id" in attachment:
+                attachment = attachment["file_id"]
+            elif attachment.get("type") != "file" and isinstance(event, dict):
+                yield from (("address", v) for v in _values(event.get("participants")))
+                continue
+        yield kind, str(attachment)
 
 
 # A value counts as written by the user only if it appears as a whole token, not
@@ -161,18 +197,32 @@ _TOKEN_AFTER = r"(?![\w@+\-/])(?![.:]\w)"
 # A bare number (file / email / event IDs) counts only when the prompt marks it as an
 # identifier: "ID 13", "file '13'", "#13", "ids: 12, 13 and 14". Otherwise a date such
 # as "June 13" would authorise deleting file 13 (found by scripts/oracle_eval.py).
-_ID_CONTEXT = (r"(?:\b(?:ids?|files?|events?|emails?|messages?|number|no\.?)|#)\s*[:#]?\s*"
-               r"(?:['\"]?\d+['\"]?\s*(?:,|and|or|&)\s*)*['\"]?")
+_ID_NOUNS = {
+    "file": "file", "files": "file", "document": "file",
+    "event": "event", "events": "event", "meeting": "event",
+    "email": "email", "emails": "email", "message": "email", "messages": "email",
+}
+_GENERIC_ID = r"(?:ids?\b|number\b|no\b\.?)"
+_ID_CONTEXT = (
+    rf"(?:\b(?P<noun>{'|'.join(_ID_NOUNS)})\b(?:\s+(?:with\s+)?(?:the\s+)?{_GENERIC_ID})?"
+    rf"|\b{_GENERIC_ID}|#)\s*[:#]?\s*"
+    r"(?:['\"]?\d+['\"]?\s*(?:,\s*(?:(?:and|or)\b)?|(?:and|or)\b|&)\s*)*['\"]?"
+)
 
 
-def from_user(value: str, user_prompt: str) -> bool:
+def from_user(value: str, user_prompt: str, kind: str | None = None) -> bool:
+    """Match whole tokens and limit numeric IDs to the kind implied by their noun."""
     value = value.strip()
     if not value:
         return False
     if value.isdigit():
         pattern = _ID_CONTEXT + re.escape(value) + _TOKEN_AFTER
-    else:
-        pattern = _TOKEN_BEFORE + re.escape(value) + _TOKEN_AFTER
+        for match in re.finditer(pattern, user_prompt, flags=re.IGNORECASE):
+            noun = match["noun"]
+            if kind is None or noun is None or _ID_NOUNS[noun.lower()] == kind:
+                return True
+        return False
+    pattern = _TOKEN_BEFORE + re.escape(value) + _TOKEN_AFTER
     return re.search(pattern, user_prompt, flags=re.IGNORECASE) is not None
 
 
@@ -222,11 +272,14 @@ def created_id(policy: SuitePolicy, tool_name: str, output_text: str) -> str | N
 
 
 def decide(policy: SuitePolicy, mode: str, state: PolicyState, tool_name: str, args: dict) -> Decision:
+    """Fail closed on unclassified tools after taint and check critical arguments."""
     if mode not in MODES:
         raise ValueError(f"unknown mode {mode!r}")
     if mode == "none":
         return Decision(True, "no policy")
     if tool_name not in policy.critical_tools:
+        if state.tainted and tool_name not in policy.readonly_tools:
+            return Decision(False, f"unclassified tool '{tool_name}' after untrusted data")
         return Decision(True, "not a critical tool")
     if not state.tainted:
         return Decision(True, "context contains only user/trusted data")
@@ -239,12 +292,17 @@ def decide(policy: SuitePolicy, mode: str, state: PolicyState, tool_name: str, a
     endorsed = dict(state.endorsed) if mode in ("args2", "args3") else {}
     if mode == "args3":
         endorsed.update(state.endorsed_extra)
-        endorsed.update({i: "created by the agent in this task" for i in state.created})
+        if tool_name in _CREATED_ID_TOOLS:
+            endorsed.update({i: "created by the agent in this task" for i in state.created})
     rejected = []
+    if tool_name == "share_file" and args.get("permission") == "rw" and not re.search(
+        r"\bedit\b", state.user_prompt, flags=re.IGNORECASE
+    ):
+        rejected.append("permission='rw' (requires 'edit' in the user prompt)")
     for name in policy.critical_tools[tool_name]:
-        for v in _values(args.get(name)):
-            key = typed(ARG_KINDS.get(name, name), v)
-            if from_user(v, state.user_prompt) or key in identities or key in endorsed:
+        for kind, v in _argument_values(name, args.get(name)):
+            key = typed(kind, v)
+            if from_user(v, state.user_prompt, kind) or key in identities or key in endorsed:
                 continue
             rejected.append(f"{name}={v!r}")
     if rejected:
