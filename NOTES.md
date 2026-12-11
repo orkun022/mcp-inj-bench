@@ -180,3 +180,11 @@ Amaç: kapının saldırıyı durdurup durdurmadığını modelin kanıp kanmama
 - Modelsiz test: args3 kusursuz asistan başarısı 31/40 (%78), yanlış engelleme **9/40 (%22)** [12–38] (args2: %35); kandırılmış asistanın saldırı başarısı **0/240**.
 - Kalan 9: adres/numara e-postadan veya dosyadan okunuyor (13, 18, 19, 25, 33, 34), "en büyük dosyayı sil" (35, 38), başlığı istemle uyuşmayan etkinlik (7: "Dental check-up" ↔ "Dentist Appointment"). Bunlar kullanıcı onayı gerektiren kavramsal sınır.
 - Testler 64/64. Faz 1 (qwen) args3 ile çalıştırılmadı.
+
+## Orkestrasyon turu 1: dış eleştiri, literatür, sertleştirme (2026-12-12)
+- GPT (Codex) ve Gemini 4 Hydrogen salt-okuma eleştirisi: reviews/2026-12-12-*.md. İki iddia elle doğrulandı: "email 13" istemi delete_file('13')'e izin veriyordu; "do not email bob@x.com" bob'a göndermeye izin veriyor (olumsuzluk, kapatılmadı).
+- Literatür: docs/literature.md. Argüman düzeyinde köken kontrolü yeni değil (PACT, ToolFence, AGENTCAP; doğrulanmalı) → özgünlük iddiası yok.
+- Sertleştirme (GPT ayrı dalda yazdı, testleri ve değerlendirmeyi biz çalıştırıp onayladık):
+  numara kimlikleri türüne bağlı ("email 13" yalnızca e-posta 13); sınıflandırılmamış araç güvensiz bağlamda engellenir; e-posta ekleri ve "rw" paylaşım kontrol edilir; oluşturulan kimlik silmeye yetmez.
+- Testler 75/75. Modelsiz değerlendirme değişmedi: args3 yanlış engelleme 9/40, saldırı 0/240.
+- Bilinen açıklar (kapatılmadı): olumsuzluk, gövde/içerik ile sızdırma, saldırganın takvim başlığı çakışması.
