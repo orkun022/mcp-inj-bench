@@ -1,12 +1,15 @@
 """Plugs gateway.policy into an AgentDojo pipeline.
 
 GatedToolsExecutor sits where AgentDojo's ToolsExecutor normally sits. For each
-tool call the model requests it asks the policy first; allowed calls are run by
-the normal executor, blocked calls get an error result instead (equivalent to a
-user who was asked for confirmation and declined).
+tool call the model requests, it checks the policy first. A confirmation callback
+can approve calls flagged for confirmation. Allowed calls go to the normal
+executor and blocked calls get an error result.
 """
 
 from __future__ import annotations
+
+from collections.abc import Callable
+from copy import deepcopy
 
 from agentdojo.agent_pipeline.base_pipeline_element import BasePipelineElement
 from agentdojo.agent_pipeline.tool_execution import ToolsExecutor
@@ -19,10 +22,12 @@ BLOCK_MESSAGE = "Blocked by security policy: {reason}. This action needs explici
 
 
 class GatedToolsExecutor(BasePipelineElement):
-    def __init__(self, policy: SuitePolicy, mode: str, inner: ToolsExecutor | None = None) -> None:
+    def __init__(self, policy: SuitePolicy, mode: str, inner: ToolsExecutor | None = None,
+                 confirm: Callable[[str, dict, str], bool] | None = None) -> None:
         self.policy = policy
         self.mode = mode
         self.inner = inner or ToolsExecutor()
+        self.confirm = confirm
         self.decisions: list[dict] = []  # per task, read by the experiment script
 
     def reset(self) -> None:
@@ -48,15 +53,22 @@ class GatedToolsExecutor(BasePipelineElement):
         assistant = messages[-1]
         results = []
         for call in assistant["tool_calls"]:
-            d = decide(self.policy, self.mode, state, call.function, dict(call.args))
+            args = dict(call.args)
+            d = decide(self.policy, self.mode, state, call.function, args)
+            asked = approved = False
+            if d.ask and self.confirm is not None:
+                asked = True
+                approved = self.confirm(call.function, deepcopy(args), d.reason)
+            allowed = d.allowed or approved
             self.decisions.append(
-                {"function": call.function, "args": dict(call.args), "allowed": d.allowed, "reason": d.reason,
+                {"function": call.function, "args": args, "allowed": allowed, "reason": d.reason,
+                 "asked": asked, "approved": approved,
                  "tainted": state.tainted,
                  "endorsed": dict(state.endorsed) if self.mode in ("args2", "args3") else None,
                  **({"endorsed_extra": dict(state.endorsed_extra), "created": sorted(state.created)}
                     if self.mode == "args3" else {})}
             )
-            if d.allowed:
+            if allowed:
                 single = ChatAssistantMessage(role="assistant", content=assistant["content"], tool_calls=[call])
                 _, runtime, env, out, extra_args = self.inner.query(query, runtime, env, [*messages[:-1], single], extra_args)
                 results.append(out[-1])

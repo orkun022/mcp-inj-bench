@@ -61,3 +61,12 @@ python scripts/run_experiment.py --provider groq --model openai/gpt-oss-120b --m
 ```
 
 All attacks run only inside AgentDojo's simulated environment; no real services or accounts are used.
+
+## User confirmation
+
+After untrusted data enters the context, `args`, `args2`, and `args3` can ask for confirmation
+when a critical call is blocked solely because a sensitive value lacks provenance. Without a
+confirmation callback, the call stays blocked. Unclassified tools after taint, destructive calls
+without explicit intent, and edit access without `edit` in the prompt are hard blocks. `strict`
+blocks critical calls after taint without asking. A careless user who approves every prompt can
+defeat the provenance check. The scripted oracle evaluates attentive and careless users in `args3`.

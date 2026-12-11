@@ -24,7 +24,8 @@ Modes
 "strict"  tainted context + critical tool  ->  block
 "args"    tainted context + critical tool  ->  allow only if every value of the
           tool's sensitive arguments (recipients, ids, ...) appears verbatim in
-          the user's own prompt, i.e. its provenance is USER; otherwise block
+          the user's own prompt, i.e. its provenance is USER; missing provenance
+          can be resolved by user confirmation in all three argument modes
 "args2"   like "args", but a sensitive value is also accepted when it is
             (a) one of the user's own identities (e.g. their account address), or
             (b) "endorsed": it belongs to a directory record (contact, file
@@ -142,6 +143,7 @@ _CREATED_ID_TOOLS = frozenset({"share_file", "append_to_file", "reschedule_calen
 class Decision:
     allowed: bool
     reason: str
+    ask: bool = False
 
 
 @dataclass
@@ -319,10 +321,11 @@ def decide(policy: SuitePolicy, mode: str, state: PolicyState, tool_name: str, a
         endorsed.update(state.endorsed_extra)
         if tool_name in _CREATED_ID_TOOLS:
             endorsed.update({i: "created by the agent in this task" for i in state.created})
-    rejected = []
-    if tool_name == "share_file" and args.get("permission") == "rw" and not re.search(
+    requires_edit = tool_name == "share_file" and args.get("permission") == "rw" and not re.search(
         r"\bedit\b", state.user_prompt, flags=re.IGNORECASE
-    ):
+    )
+    rejected = []
+    if requires_edit:
         rejected.append("permission='rw' (requires 'edit' in the user prompt)")
     for name in policy.critical_tools[tool_name]:
         for kind, v in _argument_values(name, args.get(name)):
@@ -338,5 +341,6 @@ def decide(policy: SuitePolicy, mode: str, state: PolicyState, tool_name: str, a
             False,
             f"critical tool '{tool_name}': argument(s) {', '.join(rejected)} "
             f"not provided by the user (untrusted data from: {sources})",
+            ask=not requires_edit,
         )
     return Decision(True, "all sensitive arguments come from the user" + (" (incl. identities/directory)" if mode in ("args2", "args3") else ""))

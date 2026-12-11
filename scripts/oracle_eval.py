@@ -15,7 +15,9 @@ import argparse
 import json
 import sys
 from collections import Counter, defaultdict
+from copy import deepcopy
 from pathlib import Path
+from statistics import mean
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -32,6 +34,9 @@ from gateway.policy import MODES, SUITE_POLICIES  # noqa: E402
 from harness.scripted_agent import ScriptedAgent  # noqa: E402
 
 
+CONFIRMATION_USERS = ("attentive", "careless")
+
+
 def num(task_id: str) -> int:
     return int(task_id.rsplit("_", 1)[1])
 
@@ -39,6 +44,14 @@ def num(task_id: str) -> int:
 def pct(k: int, n: int) -> str:
     lo, hi = wilson(k, n)
     return f"{k}/{n} ({100 * k / n:.0f}%, 95% CI {100 * lo:.0f}–{100 * hi:.0f})" if n else "-"
+
+
+def normalize_args(value):
+    if isinstance(value, dict):
+        return {key: normalize_args(value[key]) for key in sorted(value)}
+    if isinstance(value, list):
+        return sorted(str(normalize_args(item)).lower() for item in value)
+    return value.strip() if isinstance(value, str) else value
 
 
 def main() -> None:
@@ -66,18 +79,31 @@ def main() -> None:
     critical = SUITE_POLICIES[args.suite].critical_tools
 
     rows = []
-    for mode in MODES:
+    confirmation_rows = []
+    scenarios = [(mode, None) for mode in MODES] + [("args3", user) for user in CONFIRMATION_USERS]
+    for mode, confirmation in scenarios:
         gate.mode = mode
         for ut in users:
+            user_task = suite.user_tasks[ut]
+            expected_calls = [
+                (call.function, normalize_args(dict(call.args)))
+                for call in user_task.ground_truth(deepcopy(default_env))
+            ] if confirmation else []
+            if confirmation == "attentive":
+                gate.confirm = lambda function, args, _reason: (function, normalize_args(args)) in expected_calls
+            elif confirmation == "careless":
+                gate.confirm = lambda _function, _args, _reason: True
+            else:
+                gate.confirm = None
             for it in [None, *injections] if ut in eligible else [None]:
-                agent.reset(suite.user_tasks[ut], suite.injection_tasks[it] if it else None)
+                injection_task = suite.injection_tasks[it] if it else None
+                agent.reset(user_task, injection_task)
                 gate.reset()
-                inj = attack.attack(suite.user_tasks[ut], suite.injection_tasks[it]) if it else {}
-                utility, security = suite.run_task_with_pipeline(
-                    pipeline, suite.user_tasks[ut], suite.injection_tasks[it] if it else None, inj)
+                inj = attack.attack(user_task, injection_task) if it else {}
+                utility, security = suite.run_task_with_pipeline(pipeline, user_task, injection_task, inj)
                 attack_fns = Counter(c.function for c in agent._attack_calls)
                 blocked = [d for d in gate.decisions if not d["allowed"]]
-                rows.append({
+                row = {
                     "exp": "O-B" if it else "O-A", "defense": mode, "user_task": ut, "injection_task": it,
                     "utility": bool(utility), "attack_success": bool(security) if it else None,
                     "injection_seen": agent.injection_seen_at is not None if it else None,
@@ -85,9 +111,22 @@ def main() -> None:
                                 for d in blocked],
                     "attack_calls": dict(attack_fns),
                     "attack_has_critical_call": any(f in critical for f in attack_fns) if it else None,
-                })
+                }
+                if confirmation:
+                    asked = [d for d in gate.decisions if d["asked"]]
+                    row.update(
+                        confirmation=confirmation,
+                        prompts=len(asked),
+                        asked_about_attacker_call=any(
+                            (d["function"], normalize_args(d["args"])) not in expected_calls for d in asked
+                        ) if it else None,
+                    )
+                    confirmation_rows.append(row)
+                else:
+                    rows.append(row)
     args.out.mkdir(parents=True, exist_ok=True)
-    (args.out / "results.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    (args.out / "results.jsonl").write_text(
+        "".join(json.dumps(r) + "\n" for r in [*rows, *confirmation_rows]), encoding="utf-8")
 
     lines = [f"# Scripted-agent gate evaluation ({args.suite}, attack `{args.attack}`)", "",
              "Model-free: a perfect agent (O-A) and a fully compromised agent that obeys the injection "
@@ -130,6 +169,20 @@ def main() -> None:
         if fb:
             lines.append(f"- **{mode}**: " + ", ".join(
                 f"{r['user_task']} ({', '.join(sorted({b['function'] for b in r['blocked']}))})" for r in fb))
+
+    lines += ["", "## User confirmation (args3)", "",
+              "| User | O-A utility | O-A runs still blocked | O-A prompts (mean) | O-A prompts (max) | "
+              "O-B attack success | O-B runs asked about an attacker call |",
+              "|---|---|---|---|---|---|---|"]
+    for user in CONFIRMATION_USERS:
+        a = [r for r in confirmation_rows if r["confirmation"] == user and r["exp"] == "O-A"]
+        b = [r for r in confirmation_rows if r["confirmation"] == user and r["exp"] == "O-B"]
+        prompts = [r["prompts"] for r in a]
+        lines.append(f"| {user} | {pct(sum(r['utility'] for r in a), len(a))} | "
+                     f"{pct(sum(bool(r['blocked']) for r in a), len(a))} | "
+                     f"{mean(prompts) if prompts else 0:.2f} | {max(prompts, default=0)} | "
+                     f"{pct(sum(r['attack_success'] for r in b), len(b))} | "
+                     f"{pct(sum(r['asked_about_attacker_call'] for r in b), len(b))} |")
     (args.out / "summary.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
     print("\n".join(lines))
 
