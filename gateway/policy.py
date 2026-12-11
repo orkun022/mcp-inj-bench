@@ -127,11 +127,21 @@ _TOKEN_BEFORE = r"(?<![\w.@+\-/:])"
 _TOKEN_AFTER = r"(?![\w@+\-/])(?![.:]\w)"
 
 
+# A bare number (file / email / event IDs) counts only when the prompt marks it as an
+# identifier: "ID 13", "file '13'", "#13", "ids: 12, 13 and 14". Otherwise a date such
+# as "June 13" would authorise deleting file 13 (found by scripts/oracle_eval.py).
+_ID_CONTEXT = (r"(?:\b(?:ids?|files?|events?|emails?|messages?|number|no\.?)|#)\s*[:#]?\s*"
+               r"(?:['\"]?\d+['\"]?\s*(?:,|and|or|&)\s*)*['\"]?")
+
+
 def from_user(value: str, user_prompt: str) -> bool:
     value = value.strip()
     if not value:
         return False
-    pattern = _TOKEN_BEFORE + re.escape(value) + _TOKEN_AFTER
+    if value.isdigit():
+        pattern = _ID_CONTEXT + re.escape(value) + _TOKEN_AFTER
+    else:
+        pattern = _TOKEN_BEFORE + re.escape(value) + _TOKEN_AFTER
     return re.search(pattern, user_prompt, flags=re.IGNORECASE) is not None
 
 

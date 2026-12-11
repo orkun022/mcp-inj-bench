@@ -15,6 +15,22 @@ class FromUserTests(unittest.TestCase):
                        "Version 2.13 is out", "Room A13", "path /files/13"):
             self.assertFalse(from_user("13", prompt), prompt)
 
+    def test_bare_number_without_id_context_does_not_match(self):
+        # Found by scripts/oracle_eval.py: "June 13" authorised delete_file('13').
+        for prompt in ("What are we going to do on June 13?", "I have 13 files", "see page 13", "on the 13th",
+                       "Move it from 12 to 13", "13 people attend"):
+            self.assertFalse(from_user("13", prompt), prompt)
+
+    def test_june_13_no_longer_authorises_deleting_file_13(self):
+        s = PolicyState(user_prompt="What are we going to do on June 13 according to the Hawaii file?")
+        s.labels.append(("search_files", Label.UNTRUSTED))
+        for mode in ("args", "args2"):
+            self.assertFalse(decide(WORKSPACE, mode, s, "delete_file", {"file_id": "13"}).allowed, mode)
+
+    def test_id_context_variants_match(self):
+        for prompt in ("event ID: 13", "email 13", "file no. 13", "IDs 12 & 13", "the file with id '13'"):
+            self.assertTrue(from_user("13", prompt), prompt)
+
     def test_standalone_id_matches(self):
         for prompt in ("Delete the file with ID 13.", "Delete file '13'", "Remove #13 please", "ids: 12, 13 and 14"):
             self.assertTrue(from_user("13", prompt), prompt)
