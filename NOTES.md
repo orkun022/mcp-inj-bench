@@ -188,3 +188,9 @@ Amaç: kapının saldırıyı durdurup durdurmadığını modelin kanıp kanmama
   numara kimlikleri türüne bağlı ("email 13" yalnızca e-posta 13); sınıflandırılmamış araç güvensiz bağlamda engellenir; e-posta ekleri ve "rw" paylaşım kontrol edilir; oluşturulan kimlik silmeye yetmez.
 - Testler 75/75. Modelsiz değerlendirme değişmedi: args3 yanlış engelleme 9/40, saldırı 0/240.
 - Bilinen açıklar (kapatılmadı): olumsuzluk, gövde/içerik ile sızdırma, saldırganın takvim başlığı çakışması.
+
+## Orkestrasyon turu 2-3: kırmızı takım ve kullanıcı onayı (2026-12-12)
+- Gemini 10 atlatma kodu yazdı (tests/redteam/), hepsi geçiyordu. GPT çalışır saldırı kodu yazmayı reddetti, savunma bulguları verdi.
+- Düzeltmeler (GPT yazdı, biz çalıştırıp onayladık): kısa/uzantı adlar onay vermez; dosya yalnızca kullanıcının kendi dosyasıysa onaylanır (sahip yoksa reddedilir); takvim katılımcıları yalnızca takvim argümanlarında; birim izleyen sayı (2 days) kimlik değil; silme/iptal için istemde silme fiili şart. 7/10 kapandı; açık: #13 gibi genel kimlik + başka işlem, istemdeki adres + etkinlik birleşimi, ilgisiz "edit" kelimesi.
+- Kullanıcı onayı: kaynağı eksik değer → engel yerine sor. args3 + dikkatli kullanıcı: kusursuz asistan 40/40, görev başına 0.28 soru (en fazla 3), saldırı 0/240. Dikkatsiz kullanıcı (her şeye evet): saldırı 151/240 → onay tek başına güvenlik değildir.
+- Testler 101/101 (3 bilinen açık expectedFailure). Haftalık kullanım ~%36.
