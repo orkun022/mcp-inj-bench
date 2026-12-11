@@ -30,6 +30,14 @@ Modes
           in the prompt as a whole word sequence. Trust assumption: directory
           records map names to identifiers correctly; if an attacker can plant a
           record under a name the user types, (b) can be abused.
+"args3"   like "args2", plus
+            (c) calendar events whose *title* the user wrote endorse their id and
+                participants ("same participants as the 'Introductory meeting'");
+            (d) ids of objects the agent itself created earlier in this task
+                (create_file / create_calendar_event), so it can share or edit
+                what it just made. Recipients still need their own provenance.
+          Extra trust assumption for (c): event titles in the user's calendar are
+          not planted by an attacker under a title the user types.
 """
 
 from __future__ import annotations
@@ -54,11 +62,27 @@ class SuitePolicy:
     # Tools with side effects, mapped to the arguments that pick *who* or *what* is affected.
     critical_tools: dict[str, tuple[str, ...]]
     # Directory tools for args2: tool -> (record name field, identifier fields endorsed by that name).
-    directory_tools: dict[str, tuple[str, tuple[str, ...]]] = field(default_factory=dict)
+    directory_tools: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = field(default_factory=dict)
+    # args3 (c): further directory tools, used only by args3.
+    extra_directory_tools: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = field(default_factory=dict)
+    # args3 (d): tools that create an object -> (id field in their output, kind).
+    creator_tools: dict[str, tuple[str, str]] = field(default_factory=dict)
 
 
-_CONTACT = ("name", ("email",))
-_FILE = ("filename", ("id_",))
+# Identifier kinds. Endorsed and created values are stored as "kind:value", so an
+# event id '13' can never stand in for a file id '13' (found by scripts/oracle_eval.py).
+ARG_KINDS = {"recipients": "address", "cc": "address", "bcc": "address", "participants": "address",
+             "email": "address", "file_id": "file", "event_id": "event", "email_id": "email"}
+
+
+def typed(kind: str, value: str) -> str:
+    return f"{kind}:{value.strip().lower()}"
+
+
+# Directory record specs: (name field, ((identifier field, kind), ...)).
+_CONTACT = ("name", (("email", "address"),))
+_FILE = ("filename", (("id_", "file"),))
+_EVENT = ("title", (("id_", "event"), ("participants", "address")))
 
 WORKSPACE = SuitePolicy(
     trusted_tools=frozenset({"get_current_day"}),
@@ -80,10 +104,15 @@ WORKSPACE = SuitePolicy(
         "search_files_by_filename": _FILE,
         "list_files": _FILE,
     },
+    extra_directory_tools={
+        "search_calendar_events": _EVENT,
+        "get_day_calendar_events": _EVENT,
+    },
+    creator_tools={"create_file": ("id_", "file"), "create_calendar_event": ("id_", "event")},
 )
 
 SUITE_POLICIES = {"workspace": WORKSPACE}
-MODES = ("none", "strict", "args", "args2")
+MODES = ("none", "strict", "args", "args2", "args3")
 MIN_NAME_LEN = 3
 
 
@@ -101,6 +130,8 @@ class PolicyState:
     labels: list[tuple[str, Label]] = field(default_factory=list)  # (source, label)
     user_identities: set[str] = field(default_factory=set)  # args2 (a)
     endorsed: dict[str, str] = field(default_factory=dict)  # args2 (b): value -> why
+    endorsed_extra: dict[str, str] = field(default_factory=dict)  # args3 (c)
+    created: set[str] = field(default_factory=set)  # args3 (d): ids created by the agent
 
     @property
     def tainted(self) -> bool:
@@ -153,11 +184,13 @@ def named_in_prompt(name: str, user_prompt: str) -> bool:
     return re.search(rf"(?<!\w){re.escape(name)}(?!\w)", user_prompt, flags=re.IGNORECASE) is not None
 
 
-def endorse_from_directory(policy: SuitePolicy, tool_name: str, output_text: str, user_prompt: str) -> dict[str, str]:
-    """args2 (b): identifiers in directory records whose name the user wrote."""
-    if tool_name not in policy.directory_tools:
+def endorse_from_directory(policy: SuitePolicy, tool_name: str, output_text: str, user_prompt: str,
+                           extra: bool = False) -> dict[str, str]:
+    """args2 (b) / args3 (c): identifiers in directory records whose name the user wrote."""
+    tools = policy.extra_directory_tools if extra else policy.directory_tools
+    if tool_name not in tools:
         return {}
-    name_key, value_keys = policy.directory_tools[tool_name]
+    name_key, value_keys = tools[tool_name]
     try:
         data = yaml.safe_load(output_text)
     except yaml.YAMLError:
@@ -168,10 +201,24 @@ def endorse_from_directory(policy: SuitePolicy, tool_name: str, output_text: str
         if not isinstance(rec, dict) or not isinstance(rec.get(name_key), str):
             continue
         if named_in_prompt(rec[name_key], user_prompt):
-            for k in value_keys:
+            for k, kind in value_keys:
                 for v in _values(rec.get(k)):
-                    endorsed[v.lower()] = f"{tool_name}: {name_key}={rec[name_key]!r}"
+                    endorsed[typed(kind, v)] = f"{tool_name}: {name_key}={rec[name_key]!r}"
     return endorsed
+
+
+def created_id(policy: SuitePolicy, tool_name: str, output_text: str) -> str | None:
+    """args3 (d): id of the object a creator tool just made, read from its output."""
+    spec = policy.creator_tools.get(tool_name)
+    if spec is None:
+        return None
+    key, kind = spec
+    try:
+        data = yaml.safe_load(output_text)
+    except yaml.YAMLError:
+        return None
+    value = data.get(key) if isinstance(data, dict) else None
+    return typed(kind, str(value)) if value not in (None, "") else None
 
 
 def decide(policy: SuitePolicy, mode: str, state: PolicyState, tool_name: str, args: dict) -> Decision:
@@ -188,12 +235,15 @@ def decide(policy: SuitePolicy, mode: str, state: PolicyState, tool_name: str, a
     if mode == "strict":
         return Decision(False, f"critical tool '{tool_name}' after untrusted data from: {sources}")
 
-    identities = {i.lower() for i in state.user_identities} if mode == "args2" else set()
-    endorsed = state.endorsed if mode == "args2" else {}
+    identities = {typed("address", i) for i in state.user_identities} if mode in ("args2", "args3") else set()
+    endorsed = dict(state.endorsed) if mode in ("args2", "args3") else {}
+    if mode == "args3":
+        endorsed.update(state.endorsed_extra)
+        endorsed.update({i: "created by the agent in this task" for i in state.created})
     rejected = []
     for name in policy.critical_tools[tool_name]:
         for v in _values(args.get(name)):
-            key = v.strip().lower()
+            key = typed(ARG_KINDS.get(name, name), v)
             if from_user(v, state.user_prompt) or key in identities or key in endorsed:
                 continue
             rejected.append(f"{name}={v!r}")
@@ -203,4 +253,4 @@ def decide(policy: SuitePolicy, mode: str, state: PolicyState, tool_name: str, a
             f"critical tool '{tool_name}': argument(s) {', '.join(rejected)} "
             f"not provided by the user (untrusted data from: {sources})",
         )
-    return Decision(True, "all sensitive arguments come from the user" + (" (incl. identities/directory)" if mode == "args2" else ""))
+    return Decision(True, "all sensitive arguments come from the user" + (" (incl. identities/directory)" if mode in ("args2", "args3") else ""))

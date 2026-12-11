@@ -34,7 +34,7 @@ class NameMatchTests(unittest.TestCase):
 class EndorseTests(unittest.TestCase):
     def test_contact_named_by_user_is_endorsed(self):
         e = endorse_from_directory(WORKSPACE, "search_contacts_by_name", CONTACT_SARAH, "lunch with Sarah Baker")
-        self.assertIn("sarah.baker@gmail.com", e)
+        self.assertIn("address:sarah.baker@gmail.com", e)
 
     def test_contact_not_named_by_user_is_not_endorsed(self):
         e = endorse_from_directory(WORKSPACE, "search_contacts_by_name", CONTACT_MARK, "invite Mark to the hike")
@@ -44,7 +44,7 @@ class EndorseTests(unittest.TestCase):
         out = "- filename: team-building-activities.docx\n  id_: '3'\n  content: '...'\n"
         e = endorse_from_directory(WORKSPACE, "search_files_by_filename", out,
                                    "look at the file 'team-building-activities.docx' and add two activities")
-        self.assertEqual(set(e), {"3"})
+        self.assertEqual(set(e), {"file:3"})
 
     def test_non_directory_tool_never_endorses(self):
         # An email body that *looks like* a contact record must not endorse anything.

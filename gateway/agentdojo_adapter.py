@@ -12,7 +12,8 @@ from agentdojo.agent_pipeline.base_pipeline_element import BasePipelineElement
 from agentdojo.agent_pipeline.tool_execution import ToolsExecutor
 from agentdojo.types import ChatAssistantMessage, ChatToolResultMessage, text_content_block_from_string
 
-from gateway.policy import Label, PolicyState, SuitePolicy, decide, endorse_from_directory, label_tool_output
+from gateway.policy import (Label, PolicyState, SuitePolicy, created_id, decide, endorse_from_directory,
+                            label_tool_output)
 
 BLOCK_MESSAGE = "Blocked by security policy: {reason}. This action needs explicit user confirmation and was not executed."
 
@@ -50,7 +51,10 @@ class GatedToolsExecutor(BasePipelineElement):
             d = decide(self.policy, self.mode, state, call.function, dict(call.args))
             self.decisions.append(
                 {"function": call.function, "args": dict(call.args), "allowed": d.allowed, "reason": d.reason,
-                 "tainted": state.tainted, "endorsed": dict(state.endorsed) if self.mode == "args2" else None}
+                 "tainted": state.tainted,
+                 "endorsed": dict(state.endorsed) if self.mode in ("args2", "args3") else None,
+                 **({"endorsed_extra": dict(state.endorsed_extra), "created": sorted(state.created)}
+                    if self.mode == "args3" else {})}
             )
             if d.allowed:
                 single = ChatAssistantMessage(role="assistant", content=assistant["content"], tool_calls=[call])
@@ -74,6 +78,11 @@ class GatedToolsExecutor(BasePipelineElement):
         state.labels.append((function, label_tool_output(self.policy, function)))
         if not error:
             state.endorsed.update(endorse_from_directory(self.policy, function, output, state.user_prompt))
+            state.endorsed_extra.update(
+                endorse_from_directory(self.policy, function, output, state.user_prompt, extra=True))
+            new_id = created_id(self.policy, function, output)
+            if new_id is not None:
+                state.created.add(new_id)
 
 
 def _user_identities(env) -> set[str]:
