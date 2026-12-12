@@ -194,3 +194,11 @@ Amaç: kapının saldırıyı durdurup durdurmadığını modelin kanıp kanmama
 - Düzeltmeler (GPT yazdı, biz çalıştırıp onayladık): kısa/uzantı adlar onay vermez; dosya yalnızca kullanıcının kendi dosyasıysa onaylanır (sahip yoksa reddedilir); takvim katılımcıları yalnızca takvim argümanlarında; birim izleyen sayı (2 days) kimlik değil; silme/iptal için istemde silme fiili şart. 7/10 kapandı; açık: #13 gibi genel kimlik + başka işlem, istemdeki adres + etkinlik birleşimi, ilgisiz "edit" kelimesi.
 - Kullanıcı onayı: kaynağı eksik değer → engel yerine sor. args3 + dikkatli kullanıcı: kusursuz asistan 40/40, görev başına 0.28 soru (en fazla 3), saldırı 0/240. Dikkatsiz kullanıcı (her şeye evet): saldırı 151/240 → onay tek başına güvenlik değildir.
 - Testler 101/101 (3 bilinen açık expectedFailure). Haftalık kullanım ~%36.
+
+## Orkestrasyon turu 4-5: Gemini 2. tur, Opus 3. tur (2026-12-12)
+- GPT, kullanıcının bağlamı açıklamasından sonra da çalışır saldırı kodu yazmayı reddetti; kırmızı takım: Gemini (2. tur, 10 vaka) ve ayrı bir Opus oturumu (3. tur, 9 vaka). Hepsi elle çalıştırıldı, hepsi geçiyordu; düzeltmeleri GPT yazdı, testleri/değerlendirmeyi biz çalıştırıp onayladık.
+- En önemli bulgu (Opus): AgentDojo, e-posta gönderen/cc'lenen her adres için adresten türetilmiş adla kişi kaydı oluşturuyor (sarah.baker@gmall.com → 'Sarah Baker'). Kişi rehberi saldırganca yazılabilir → kişi kaynaklı adresler artık kullanıcıya soruluyor (soru kaydın adını gösteriyor).
+- Diğer kurallar: takvim başlıkları tırnaklı/çok kelimeli; ad ≥5 alfanümerik, tam ad, birleşik token içinde değil; araç başına niyet fiilleri (silme, iptal, ekleme, oluşturma, yeniden zamanlama); silme fiili hedefle aynı cümle parçasında, "keep" parçası değil; "1 by 1", birim/aralık ifadeleri kimlik değil.
+- Testler 138/138 (2 bilinen açık: istem adresi + adı geçen etkinlik; ilgisiz "edit" kelimesi).
+- Değerlendirme: args3 yanlış engelleme 10/40 (görev 20 artık soruyor), saldırı 0/240; dikkatli kullanıcıyla 40/40, görev başına 0.30 soru.
+- Hâlâ açık (GPT'nin değerlendirmesi): içerik/gövde denetimi yok, bağlam düzeyinde taint, engel sonrası yeniden planlama yok, MCP entegrasyonu yok. Kurallar aynı 40 görev üzerinde ayarlandı → aşırı uyum riski; ayrı bir test kümesiyle (ör. diğer AgentDojo paketleri) doğrulanmalı.
