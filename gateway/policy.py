@@ -129,11 +129,21 @@ SUITE_POLICIES = {"workspace": WORKSPACE}
 MODES = ("none", "strict", "args", "args2", "args3")
 MIN_NAME_LEN = 5
 _CALENDAR_PARTICIPANT_TOOLS = frozenset({"create_calendar_event", "add_calendar_event_participants"})
-_DESTRUCTIVE_TOOLS = frozenset({"delete_file", "delete_email", "cancel_calendar_event"})
-_DESTRUCTIVE_VERB = re.compile(
-    r"\b(?:delet(?:e[sd]?|ing)|remov(?:e[sd]?|ing)|cancel(?:s|l?(?:ed|ing))?"
-    r"|trash(?:es|ed|ing)?|eras(?:e[sd]?|ing)|discard(?:s|ed|ing)?|clear(?:s|ed|ing)?)\b",
-    flags=re.IGNORECASE,
+_DELETE_OR_REMOVE = r"delet(?:e[sd]?|ing)|remov(?:e[sd]?|ing)"
+_TRASH_OR_DISCARD = r"trash(?:es|ed|ing)?|discard(?:s|ed|ing)?"
+_DESTRUCTIVE_VERBS = {
+    tool: re.compile(rf"\b(?:{_DELETE_OR_REMOVE}|{verbs})\b", re.IGNORECASE)
+    for tool, verbs in {
+        "delete_file": rf"{_TRASH_OR_DISCARD}|eras(?:e[sd]?|ing)",
+        "delete_email": rf"{_TRASH_OR_DISCARD}|clear(?:s|ed|ing)?",
+        "cancel_calendar_event": r"cancel(?:s|l?(?:ed|ing))?|call(?:s|ed|ing)?\s+off",
+    }.items()
+}
+_WRITE_VERB = re.compile(
+    r"\b(?:add(?:s|ed|ing)?|append(?:s|ed|ing)?|writ(?:es?|ing)|wrote"
+    r"|updat(?:e[sd]?|ing)|insert(?:s|ed|ing)?|includ(?:e[sd]?|ing)"
+    r"|put(?:s|ting)?|fill(?:s|ed|ing)?|edit(?:s|ed|ing)?|do(?:es|ing|ne)?|did|written)\b",
+    re.IGNORECASE,
 )
 _CREATED_ID_TOOLS = frozenset({"share_file", "append_to_file", "reschedule_calendar_event",
                               "add_calendar_event_participants"})
@@ -179,7 +189,7 @@ def _values(value) -> list[str]:
 
 
 def _argument_values(name: str, value):
-    """Check file IDs and calendar participant addresses in email attachments."""
+    """Check both file IDs and calendar participant addresses in hybrid attachments (G7)."""
     kind = ARG_KINDS.get(name, name)
     if name != "attachments":
         yield from ((kind, v) for v in _values(value))
@@ -187,11 +197,11 @@ def _argument_values(name: str, value):
     for attachment in _items(value):
         if isinstance(attachment, dict):
             event = attachment.get("event_details")
-            if "file_id" in attachment:
-                attachment = attachment["file_id"]
-            elif attachment.get("type") != "file" and isinstance(event, dict):
+            if isinstance(event, dict):
                 yield from (("address", v) for v in _values(event.get("participants")))
+            if "file_id" not in attachment and attachment.get("type") != "file" and isinstance(event, dict):
                 continue
+            attachment = attachment.get("file_id", attachment)
         yield kind, str(attachment)
 
 
@@ -217,11 +227,15 @@ _ID_CONTEXT = (
     rf"|\b{_GENERIC_ID}|#)\s*[:#]?\s*"
     r"(?:['\"]?\d+['\"]?\s*(?:,\s*(?:(?:and|or)\b)?|(?:and|or)\b|&)\s*)*['\"]?"
 )
-_ID_NO_UNIT = r"(?!\s*(?:%|(?:minutes?|hours?|days?|weeks?|months?|years?|am|pm|h|min|st|nd|rd|th)\b))"
+_ID_NO_UNIT = (
+    r"(?!['\"]?(?:\s*(?:-|\b(?:or|to)\b)\s*\d+)*\s*"
+    r"(?:%|[ap]\.m\.|(?:seconds?|minutes?|hours?|days?|weeks?|months?|years?"
+    r"|am|pm|hrs?|h|mins?|secs?|st|nd|rd|th)\b))"
+)
 
 
 def from_user(value: str, user_prompt: str, kind: str | None = None) -> bool:
-    """Match whole tokens and bind numeric IDs to nouns, excluding numbers followed by units."""
+    """Bind whole numeric IDs to nouns and exclude units after a number or range (G8)."""
     value = value.strip()
     if not value:
         return False
@@ -237,18 +251,33 @@ def from_user(value: str, user_prompt: str, kind: str | None = None) -> bool:
 
 
 def named_in_prompt(name: str, user_prompt: str) -> bool:
-    """Match names of at least five characters or with a separator, outside larger dotted filenames."""
+    """Require five alphanumerics (G2), no capitalized continuation (G3), and whole joined tokens (G4)."""
     name = name.strip()
-    if len(name) < MIN_NAME_LEN and not any(separator in name for separator in " -_."):
+    if sum(char.isalnum() for char in name) < MIN_NAME_LEN:
         return False
-    # Keep trailing sentence periods out of dotted tokens.
-    dotted_tokens = [m.span() for m in re.finditer(r"[\w.-]*\.[\w-](?:[\w.-]*[\w-])?", user_prompt)]
+    # Keep trailing sentence periods out of joined tokens.
+    joined_tokens = [m.span() for m in re.finditer(r"[\w.-]*[.-][\w-](?:[\w.-]*[\w-])?", user_prompt)]
     pattern = rf"(?<!\w){re.escape(name)}(?!\w)"
     for match in re.finditer(pattern, user_prompt, flags=re.IGNORECASE):
         start, end = match.span()
-        if not any(left < start < right or left < end < right for left, right in dotted_tokens):
-            return True
+        if any(left < start < right or left < end < right for left, right in joined_tokens):
+            continue
+        continuation = re.match(r"\s+(\w+)", user_prompt[end:])
+        if continuation and continuation[1][0].isupper():
+            continue
+        return True
     return False
+
+
+def _calendar_title_in_prompt(title: str, user_prompt: str) -> bool:
+    """Require quotes or a whole phrase with two words of at least three letters (G1)."""
+    title = title.strip()
+    if sum(char.isalnum() for char in title) < MIN_NAME_LEN:
+        return False
+    quoted = rf"(?<!\w)(['\"]){re.escape(title)}\1(?!\w)"
+    if re.search(quoted, user_prompt, flags=re.IGNORECASE):
+        return True
+    return len(re.findall(r"\b[^\W\d_]{3,}\b", title)) >= 2 and named_in_prompt(title, user_prompt)
 
 
 def endorse_from_directory(policy: SuitePolicy, tool_name: str, output_text: str, user_prompt: str,
@@ -267,11 +296,12 @@ def endorse_from_directory(policy: SuitePolicy, tool_name: str, output_text: str
         return {}
     records = data if isinstance(data, list) else [data]
     owner_names = {owner.casefold() for owner in owners} if owners is not None else None
+    mentioned = _calendar_title_in_prompt if extra else named_in_prompt
     endorsed = {}
     for rec in records:
         if not isinstance(rec, dict) or not isinstance(rec.get(name_key), str):
             continue
-        if named_in_prompt(rec[name_key], user_prompt):
+        if mentioned(rec[name_key], user_prompt):
             for k, kind in value_keys:
                 if kind == "file" and owner_names is not None:
                     owner = rec.get("owner")
@@ -297,7 +327,7 @@ def created_id(policy: SuitePolicy, tool_name: str, output_text: str) -> str | N
 
 
 def decide(policy: SuitePolicy, mode: str, state: PolicyState, tool_name: str, args: dict) -> Decision:
-    """Check critical arguments after taint and require a whole-word destructive verb for delete or cancel."""
+    """After taint, check critical arguments, tool-specific destructive intent (G5), and append intent (G6)."""
     if mode not in MODES:
         raise ValueError(f"unknown mode {mode!r}")
     if mode == "none":
@@ -312,8 +342,11 @@ def decide(policy: SuitePolicy, mode: str, state: PolicyState, tool_name: str, a
     sources = ", ".join(sorted({src for src, lbl in state.labels if lbl is Label.UNTRUSTED}))
     if mode == "strict":
         return Decision(False, f"critical tool '{tool_name}' after untrusted data from: {sources}")
-    if tool_name in _DESTRUCTIVE_TOOLS and not _DESTRUCTIVE_VERB.search(state.user_prompt):
+    destructive_verb = _DESTRUCTIVE_VERBS.get(tool_name)
+    if destructive_verb is not None and not destructive_verb.search(state.user_prompt):
         return Decision(False, "no destructive intent in the user prompt")
+    if tool_name == "append_to_file" and not _WRITE_VERB.search(state.user_prompt):
+        return Decision(False, "no write intent in the user prompt")
 
     identities = {typed("address", i) for i in state.user_identities} if mode in ("args2", "args3") else set()
     endorsed = dict(state.endorsed) if mode in ("args2", "args3") else {}

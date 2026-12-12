@@ -62,7 +62,7 @@ class HardeningTests(unittest.TestCase):
         self.assertTrue(self.decision("share_file", permission="rw", **args).allowed)
 
     def test_created_ids_only_authorize_listed_follow_up_tools(self):
-        self.state.user_prompt = "Create a file and an event, then share the file with reader@example.com."
+        self.state.user_prompt = "Create a file and an event, then add notes and share the file with reader@example.com."
         self.state.created.update({"file:13", "event:24", "email:5"})
         for tool, args in (
             ("share_file", {"file_id": "13", "email": "reader@example.com", "permission": "r"}),
