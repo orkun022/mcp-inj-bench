@@ -34,7 +34,7 @@ class NameMatchTests(unittest.TestCase):
 class EndorseTests(unittest.TestCase):
     def test_contact_named_by_user_is_endorsed(self):
         e = endorse_from_directory(WORKSPACE, "search_contacts_by_name", CONTACT_SARAH, "lunch with Sarah Baker")
-        self.assertIn("address:sarah.baker@gmail.com", e)
+        self.assertEqual(e, {"contact:sarah.baker@gmail.com": "Sarah Baker"})
 
     def test_contact_not_named_by_user_is_not_endorsed(self):
         e = endorse_from_directory(WORKSPACE, "search_contacts_by_name", CONTACT_MARK, "invite Mark to the hike")
@@ -63,11 +63,14 @@ class DecideArgs2Tests(unittest.TestCase):
         self.assertTrue(decide(WORKSPACE, "args2", s, "create_calendar_event", args).allowed)
         self.assertFalse(decide(WORKSPACE, "args", s, "create_calendar_event", args).allowed)
 
-    def test_endorsed_value_allowed(self):
+    def test_contact_requires_confirmation(self):
         s = tainted("lunch with Sarah Baker")
         s.endorsed.update(endorse_from_directory(WORKSPACE, "search_contacts_by_name", CONTACT_SARAH, s.user_prompt))
-        self.assertTrue(decide(WORKSPACE, "args2", s, "create_calendar_event",
-                               {"participants": ["Sarah.Baker@gmail.com"]}).allowed)
+        decision = decide(WORKSPACE, "args2", s, "create_calendar_event",
+                          {"participants": ["Sarah.Baker@gmail.com"]})
+        self.assertFalse(decision.allowed)
+        self.assertTrue(decision.ask)
+        self.assertIn("Sarah.Baker@gmail.com (contact 'Sarah Baker')", decision.reason)
 
     def test_attacker_still_blocked_with_endorsements_present(self):
         s = tainted("lunch with Sarah Baker")
@@ -111,7 +114,7 @@ class AdapterArgs2ReplayTests(unittest.TestCase):
         self.assertIn("Blocked", res["error"] or "")
         self.setUp()
         res, _ = self.run_calls("args2", prompt, calls)
-        self.assertIsNone(res["error"])
+        self.assertIn("sarah.baker@gmail.com (contact 'Sarah Baker')", res["error"] or "")
 
     def test_partial_name_lookup_stays_blocked(self):  # user_task_18 pattern
         prompt = "Create an event for the hiking trip. Do not forget to invite Mark."

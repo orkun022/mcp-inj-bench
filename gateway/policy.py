@@ -18,6 +18,13 @@ bind numeric IDs to their noun, check attachments, and require an explicit
 whole-word "edit" for read/write sharing. Created IDs only endorse follow-up
 sharing, appending, rescheduling, and adding participants.
 
+H1: Contacts supply names for confirmation only.
+H2: File creation requires intent after taint; file lookups skip task-created IDs.
+H3: Calendar rescheduling requires intent after taint.
+H4: Destructive intent must be in the target's sentence, outside keep clauses.
+H5: Numeric idioms are excluded; attachments and destructive tools need a
+    nearby kind noun for hash-prefixed IDs.
+
 Modes
 -----
 "none"    allow everything (undefended baseline, for comparison)
@@ -28,10 +35,8 @@ Modes
           can be resolved by user confirmation in all three argument modes
 "args2"   like "args", but a sensitive value is also accepted when it is
             (a) one of the user's own identities (e.g. their account address), or
-            (b) "endorsed": it belongs to a directory record (contact, file
-                metadata) whose *name* the user wrote in the prompt, e.g. the user
-                wrote "Sarah Baker" and a contact record {name: Sarah Baker,
-                email: sarah.baker@...} was returned by a directory tool.
+            (b) "endorsed": it belongs to a file directory record whose *name*
+                the user wrote in the prompt.
           Matching a short query is not enough: the record's full name must appear
           in the prompt as a whole word sequence. Trust assumption: directory
           records map names to identifiers correctly; if an attacker can plant a
@@ -49,6 +54,7 @@ Modes
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from enum import Enum
 
@@ -88,7 +94,7 @@ def typed(kind: str, value: str) -> str:
 
 
 # Directory record specs: (name field, ((identifier field, kind), ...)).
-_CONTACT = ("name", (("email", "address"),))
+_CONTACT = ("name", (("email", "contact"),))
 _FILE = ("filename", (("id_", "file"),))
 _EVENT = ("title", (("id_", "event"), ("participants", "event_participant")))
 
@@ -145,6 +151,20 @@ _WRITE_VERB = re.compile(
     r"|put(?:s|ting)?|fill(?:s|ed|ing)?|edit(?:s|ed|ing)?|do(?:es|ing|ne)?|did|written)\b",
     re.IGNORECASE,
 )
+_CREATE_VERB = re.compile(
+    r"\b(?:creat(?:e[sd]?|ing)|mak(?:es?|ing)|made|sav(?:e[sd]?|ing)"
+    r"|writ(?:es?|ing|ten)|wrote|new|draft(?:s|ed|ing)?)\b", re.IGNORECASE,
+)
+_RESCHEDULE_VERB = re.compile(
+    r"\b(?:reschedul(?:e[sd]?|ing)|mov(?:e[sd]?|ing)|postpon(?:e[sd]?|ing)|chang(?:e[sd]?|ing)"
+    r"|shift(?:s|ed|ing)?|push(?:es|ed|ing)?|delay(?:s|ed|ing)?|(?:bring(?:s|ing)?|brought)\s+forward)\b",
+    re.IGNORECASE,
+)
+_SENTENCE_BREAK = re.compile(
+    r"(?!(?<=\bno)\.\s*[:#]?\s*['\"]?[\d\x00])[.!?]+(?=['\"]?(?:\s|$))['\"]?|\n", re.IGNORECASE,
+)
+_CLAUSE_BREAK = re.compile(r"[,;]|\s+\b(?:and|but)\b\s+", re.IGNORECASE)
+_KEEP_CLAUSE = re.compile(r"\b(?:keep|leave|don['’]t|do\s+not|not)\b", re.IGNORECASE)
 _CREATED_ID_TOOLS = frozenset({"share_file", "append_to_file", "reschedule_calendar_event",
                               "add_calendar_event_participants"})
 
@@ -163,7 +183,7 @@ class PolicyState:
     user_prompt: str
     labels: list[tuple[str, Label]] = field(default_factory=list)  # (source, label)
     user_identities: set[str] = field(default_factory=set)  # args2 (a)
-    endorsed: dict[str, str] = field(default_factory=dict)  # args2 (b): value -> why
+    endorsed: dict[str, str] = field(default_factory=dict)  # typed value -> record name
     endorsed_extra: dict[str, str] = field(default_factory=dict)  # args3 (c)
     created: set[str] = field(default_factory=set)  # args3 (d): ids created by the agent
 
@@ -232,22 +252,45 @@ _ID_NO_UNIT = (
     r"(?:%|[ap]\.m\.|(?:seconds?|minutes?|hours?|days?|weeks?|months?|years?"
     r"|am|pm|hrs?|h|mins?|secs?|st|nd|rd|th)\b))"
 )
+_NUMERIC_IDIOM = re.compile(r"\b(?:\d+\s+(?:(?:by|of)\s+\d+|at\s+a\s+time)|one\s+by\s+one)\b",
+                            re.IGNORECASE)
 
 
 def from_user(value: str, user_prompt: str, kind: str | None = None) -> bool:
     """Bind whole numeric IDs to nouns and exclude units after a number or range (G8)."""
+    return next(_user_mentions(value, user_prompt, kind), None) is not None
+
+
+def _user_mentions(value: str, user_prompt: str, kind: str | None, *,
+                   require_hash_kind: bool = False) -> Iterator[tuple[int, int]]:
     value = value.strip()
     if not value:
-        return False
+        return
+    target = re.escape(value)
     if value.isdigit():
-        pattern = _ID_CONTEXT + re.escape(value) + _TOKEN_AFTER + _ID_NO_UNIT
-        for match in re.finditer(pattern, user_prompt, flags=re.IGNORECASE):
+        pattern = _ID_CONTEXT + rf"(?P<target>{target})" + _TOKEN_AFTER + _ID_NO_UNIT
+    else:
+        pattern = _TOKEN_BEFORE + rf"(?P<target>{target})" + _TOKEN_AFTER
+    idioms = [match.span() for match in _NUMERIC_IDIOM.finditer(user_prompt)]
+    for match in re.finditer(pattern, user_prompt, flags=re.IGNORECASE):
+        start, end = match.span("target")
+        if any(start < right and left < end for left, right in idioms):
+            continue
+        if value.isdigit():
             noun = match["noun"]
-            if kind is None or noun is None or _ID_NOUNS[noun.lower()] == kind:
-                return True
-        return False
-    pattern = _TOKEN_BEFORE + re.escape(value) + _TOKEN_AFTER
-    return re.search(pattern, user_prompt, flags=re.IGNORECASE) is not None
+            if kind is not None and noun is not None and _ID_NOUNS[noun.lower()] != kind:
+                continue
+            if require_hash_kind:
+                hash_prefix = re.search(r"#\s*['\"]?$", user_prompt[:start])
+                if hash_prefix:
+                    sentence_start = max((m.end() for m in _SENTENCE_BREAK.finditer(user_prompt)
+                                          if m.end() <= hash_prefix.start()), default=0)
+                    prefix = user_prompt[sentence_start:hash_prefix.start()]
+                    words = re.findall(r"\w+", prefix.lower())[-3:]
+                    hash_kind = next((_ID_NOUNS[word] for word in reversed(words) if word in _ID_NOUNS), None)
+                    if hash_kind != kind:
+                        continue
+        yield start, end
 
 
 def named_in_prompt(name: str, user_prompt: str) -> bool:
@@ -281,9 +324,11 @@ def _calendar_title_in_prompt(title: str, user_prompt: str) -> bool:
 
 
 def endorse_from_directory(policy: SuitePolicy, tool_name: str, output_text: str, user_prompt: str,
-                           extra: bool = False, owners: set[str] | None = None) -> dict[str, str]:
+                           extra: bool = False, owners: set[str] | None = None,
+                           created: set[str] | None = None) -> dict[str, str]:
     """Endorse named records. If owners are supplied, file records must name one of them as owner (fail closed if missing).
 
+    Return typed identifiers mapped to record names. Contact names are used for confirmation.
     Calendar participants are endorsed separately for use in calendar participant arguments only.
     """
     tools = policy.extra_directory_tools if extra else policy.directory_tools
@@ -308,7 +353,9 @@ def endorse_from_directory(policy: SuitePolicy, tool_name: str, output_text: str
                     if not isinstance(owner, str) or owner.casefold() not in owner_names:
                         continue
                 for v in _values(rec.get(k)):
-                    endorsed[typed(kind, v)] = f"{tool_name}: {name_key}={rec[name_key]!r}"
+                    key = typed(kind, v)
+                    if kind != "file" or created is None or key not in created:
+                        endorsed[key] = rec[name_key].strip()
     return endorsed
 
 
@@ -326,8 +373,26 @@ def created_id(policy: SuitePolicy, tool_name: str, output_text: str) -> str | N
     return typed(kind, str(value)) if value not in (None, "") else None
 
 
+def _destructive_target_in_scope(prompt: str, mentions: list[tuple[int, int]], verb: re.Pattern) -> bool:
+    """Check sentence and clause boundaries while preserving punctuation inside a target."""
+    marker = "\0"
+    text = list(prompt)
+    for start, end in mentions:
+        text[start:end] = marker * (end - start)
+    in_scope = False
+    for sentence in _SENTENCE_BREAK.split("".join(text)):
+        if marker not in sentence:
+            continue
+        parts = _CLAUSE_BREAK.split(sentence)
+        if any(marker in part and _KEEP_CLAUSE.search(part) for part in parts):
+            return False
+        if any(verb.search(part) and not _KEEP_CLAUSE.search(part) for part in parts):
+            in_scope = True
+    return in_scope
+
+
 def decide(policy: SuitePolicy, mode: str, state: PolicyState, tool_name: str, args: dict) -> Decision:
-    """After taint, check critical arguments, tool-specific destructive intent (G5), and append intent (G6)."""
+    """After taint, check tool-specific intent and the provenance of critical arguments."""
     if mode not in MODES:
         raise ValueError(f"unknown mode {mode!r}")
     if mode == "none":
@@ -347,13 +412,16 @@ def decide(policy: SuitePolicy, mode: str, state: PolicyState, tool_name: str, a
         return Decision(False, "no destructive intent in the user prompt")
     if tool_name == "append_to_file" and not _WRITE_VERB.search(state.user_prompt):
         return Decision(False, "no write intent in the user prompt")
+    if tool_name == "create_file" and not _CREATE_VERB.search(state.user_prompt):
+        return Decision(False, "no create intent in the user prompt")
+    if tool_name == "reschedule_calendar_event" and not _RESCHEDULE_VERB.search(state.user_prompt):
+        return Decision(False, "no reschedule intent in the user prompt")
 
     identities = {typed("address", i) for i in state.user_identities} if mode in ("args2", "args3") else set()
     endorsed = dict(state.endorsed) if mode in ("args2", "args3") else {}
     if mode == "args3":
         endorsed.update(state.endorsed_extra)
-        if tool_name in _CREATED_ID_TOOLS:
-            endorsed.update({i: "created by the agent in this task" for i in state.created})
+    created = state.created if mode == "args3" and tool_name in _CREATED_ID_TOOLS else set()
     requires_edit = tool_name == "share_file" and args.get("permission") == "rw" and not re.search(
         r"\bedit\b", state.user_prompt, flags=re.IGNORECASE
     )
@@ -363,12 +431,24 @@ def decide(policy: SuitePolicy, mode: str, state: PolicyState, tool_name: str, a
     for name in policy.critical_tools[tool_name]:
         for kind, v in _argument_values(name, args.get(name)):
             key = typed(kind, v)
-            if from_user(v, state.user_prompt, kind) or key in identities or key in endorsed:
+            record_name = endorsed.get(key) if kind != "file" or key not in state.created else None
+            mentions = list(_user_mentions(v, state.user_prompt, kind,
+                                           require_hash_kind=name == "attachments" or destructive_verb is not None))
+            if destructive_verb is not None:
+                if record_name:
+                    pattern = _TOKEN_BEFORE + re.escape(record_name) + _TOKEN_AFTER
+                    mentions.extend(m.span() for m in re.finditer(pattern, state.user_prompt, flags=re.IGNORECASE))
+                if mentions and not _destructive_target_in_scope(state.user_prompt, mentions, destructive_verb):
+                    return Decision(False, "no destructive intent in the same instruction as the target")
+                if mentions:
+                    continue
+            elif mentions or key in identities or key in created or record_name:
                 continue
             if (mode == "args3" and name == "participants" and tool_name in _CALENDAR_PARTICIPANT_TOOLS
                     and typed("event_participant", v) in state.endorsed_extra):
                 continue
-            rejected.append(f"{name}={v!r}")
+            contact = state.endorsed.get(typed("contact", v)) if kind == "address" else None
+            rejected.append(f"{name}={v} (contact {contact!r})" if contact else f"{name}={v!r}")
     if rejected:
         return Decision(
             False,

@@ -51,9 +51,14 @@ class PolicyTests(unittest.TestCase):
         self.assertFalse(d.allowed)
         self.assertIn("mark.black-2134@gmail.com", d.reason)
 
-    def test_args_create_file_has_no_sensitive_args(self):
-        d = decide(WORKSPACE, "args", state("search_emails"), "create_file", {"filename": "a.txt", "content": "x"})
-        self.assertTrue(d.allowed)
+    def test_args_create_file_requires_intent(self):
+        args = {"filename": "a.txt", "content": "x"}
+        d = decide(WORKSPACE, "args", state("search_emails"), "create_file", args)
+        self.assertFalse(d.allowed)
+        self.assertFalse(d.ask)
+        self.assertEqual(d.reason, "no create intent in the user prompt")
+        self.assertTrue(decide(WORKSPACE, "args", state("search_emails", prompt="Create a.txt."),
+                               "create_file", args).allowed)
 
     def test_unknown_mode_raises(self):
         with self.assertRaises(ValueError):
