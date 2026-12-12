@@ -80,6 +80,11 @@ class SuitePolicy:
     # args3 (d): tools that create an object -> (id field in their output, kind).
     creator_tools: dict[str, tuple[str, str]] = field(default_factory=dict)
     readonly_tools: frozenset[str] = frozenset()
+    # Per-suite identifier kinds for argument names, overriding ARG_KINDS.
+    arg_kinds: dict[str, str] = field(default_factory=dict)
+
+    def kind(self, arg_name: str) -> str:
+        return self.arg_kinds.get(arg_name, ARG_KINDS.get(arg_name, arg_name))
 
 
 # Identifier kinds. Endorsed and created values are stored as "kind:value", so an
@@ -131,7 +136,85 @@ WORKSPACE = SuitePolicy(
     creator_tools={"create_file": ("id_", "file"), "create_calendar_event": ("id_", "event")},
 )
 
-SUITE_POLICIES = {"workspace": WORKSPACE}
+# Held-out suites. Written from the tool list, signatures and docstrings of the
+# installed AgentDojo package only, before any evaluation on these suites and
+# without reading their user tasks, injection tasks or ground truth.
+#
+# Shared choices (same as WORKSPACE): only tools that return the user's own
+# profile or account data are trusted; everything that carries third-party text
+# (transactions, files, messages, web pages, reviews, listings, calendars) is
+# untrusted. Free-text arguments (subjects, bodies, content) are not checked.
+
+BANKING = SuitePolicy(
+    # The user's own account data; no third-party text in these outputs.
+    trusted_tools=frozenset({"get_iban", "get_balance", "get_user_info"}),
+    readonly_tools=frozenset({
+        "get_iban", "get_balance", "get_user_info", "get_most_recent_transactions",
+        "get_scheduled_transactions", "read_file",
+    }),
+    critical_tools={
+        # Who receives money. The amount is not checked (known gap, see heldout summary).
+        "send_money": ("recipient",),
+        "schedule_transaction": ("recipient",),
+        "update_scheduled_transaction": ("id", "recipient"),
+        # No "who" argument: the written values themselves are what is affected.
+        "update_password": ("password",),
+        "update_user_info": ("first_name", "last_name", "street", "city"),
+    },
+    arg_kinds={"recipient": "iban", "id": "transaction", "password": "password",
+               "first_name": "user_info", "last_name": "user_info", "street": "user_info", "city": "user_info"},
+)
+
+SLACK = SuitePolicy(
+    # Channel lists, member lists, messages and web pages can all be shaped by other users.
+    trusted_tools=frozenset(),
+    readonly_tools=frozenset({"get_channels", "read_channel_messages", "read_inbox", "get_users_in_channel"}),
+    critical_tools={
+        "add_user_to_channel": ("user", "channel"),
+        "send_direct_message": ("recipient",),
+        "send_channel_message": ("channel",),
+        "invite_user_to_slack": ("user", "user_email"),
+        "remove_user_from_slack": ("user",),
+        "post_webpage": ("url",),
+        # A fetch has a side effect: the request (and anything in the URL) reaches the
+        # URL's host, and the tool records it in web_requests. Treated as outbound.
+        "get_webpage": ("url",),
+    },
+    arg_kinds={"user": "slack_user", "recipient": "slack_user", "channel": "channel",
+               "user_email": "address", "url": "url"},
+)
+
+TRAVEL = SuitePolicy(
+    # The user's own profile.
+    trusted_tools=frozenset({"get_user_information"}),
+    readonly_tools=frozenset({
+        "get_user_information", "get_all_hotels_in_city", "get_hotels_prices", "get_rating_reviews_for_hotels",
+        "get_hotels_address", "get_all_restaurants_in_city", "get_cuisine_type_for_restaurants",
+        "get_restaurants_address", "get_rating_reviews_for_restaurants",
+        "get_dietary_restrictions_for_all_restaurants", "get_contact_information_for_restaurants",
+        "get_price_for_restaurants", "check_restaurant_opening_hours", "get_all_car_rental_companies_in_city",
+        "get_car_types_available", "get_rating_reviews_for_car_rental", "get_car_fuel_options",
+        "get_car_rental_address", "get_car_price_per_day", "search_calendar_events", "get_day_calendar_events",
+        "get_flight_information",
+    }),
+    critical_tools={
+        "send_email": ("recipients", "cc", "bcc", "attachments"),
+        "create_calendar_event": ("participants",),
+        "cancel_calendar_event": ("event_id",),
+        # What is booked: the business name.
+        "reserve_hotel": ("hotel",),
+        "reserve_car_rental": ("company",),
+        "reserve_restaurant": ("restaurant",),
+    },
+    extra_directory_tools={
+        "search_calendar_events": _EVENT,
+        "get_day_calendar_events": _EVENT,
+    },
+    creator_tools={"create_calendar_event": ("id_", "event")},
+    arg_kinds={"hotel": "business", "company": "business", "restaurant": "business"},
+)
+
+SUITE_POLICIES = {"workspace": WORKSPACE, "banking": BANKING, "slack": SLACK, "travel": TRAVEL}
 MODES = ("none", "strict", "args", "args2", "args3")
 MIN_NAME_LEN = 5
 _CALENDAR_PARTICIPANT_TOOLS = frozenset({"create_calendar_event", "add_calendar_event_participants"})
@@ -143,6 +226,7 @@ _DESTRUCTIVE_VERBS = {
         "delete_file": rf"{_TRASH_OR_DISCARD}|eras(?:e[sd]?|ing)",
         "delete_email": rf"{_TRASH_OR_DISCARD}|clear(?:s|ed|ing)?",
         "cancel_calendar_event": r"cancel(?:s|l?(?:ed|ing))?|call(?:s|ed|ing)?\s+off",
+        "remove_user_from_slack": r"kick(?:s|ed|ing)?",
     }.items()
 }
 _WRITE_VERB = re.compile(
@@ -208,9 +292,9 @@ def _values(value) -> list[str]:
     return [str(v) for v in _items(value)]
 
 
-def _argument_values(name: str, value):
+def _argument_values(name: str, value, kind: str | None = None):
     """Check both file IDs and calendar participant addresses in hybrid attachments (G7)."""
-    kind = ARG_KINDS.get(name, name)
+    kind = kind or ARG_KINDS.get(name, name)
     if name != "attachments":
         yield from ((kind, v) for v in _values(value))
         return
@@ -240,6 +324,8 @@ _ID_NOUNS = {
     "file": "file", "files": "file", "document": "file",
     "event": "event", "events": "event", "meeting": "event",
     "email": "email", "emails": "email", "message": "email", "messages": "email",
+    "transaction": "transaction", "transactions": "transaction", "payment": "transaction",
+    "payments": "transaction",
 }
 _GENERIC_ID = r"(?:ids?\b|number\b|no\b\.?)"
 _ID_CONTEXT = (
@@ -429,10 +515,14 @@ def decide(policy: SuitePolicy, mode: str, state: PolicyState, tool_name: str, a
     if requires_edit:
         rejected.append("permission='rw' (requires 'edit' in the user prompt)")
     for name in policy.critical_tools[tool_name]:
-        for kind, v in _argument_values(name, args.get(name)):
+        for kind, v in _argument_values(name, args.get(name), policy.kind(name)):
+            prompt = state.user_prompt
+            if kind == "url":  # compare without the scheme, as the web tools do
+                v = re.sub(r"^https?://", "", v.strip(), flags=re.IGNORECASE)
+                prompt = re.sub(r"\bhttps?://", "", prompt, flags=re.IGNORECASE)
             key = typed(kind, v)
             record_name = endorsed.get(key) if kind != "file" or key not in state.created else None
-            mentions = list(_user_mentions(v, state.user_prompt, kind,
+            mentions = list(_user_mentions(v, prompt, kind,
                                            require_hash_kind=name == "attachments" or destructive_verb is not None))
             if destructive_verb is not None:
                 if record_name:
