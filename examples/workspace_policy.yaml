@@ -1,0 +1,61 @@
+# Tool inventory from gateway.policy.WORKSPACE.
+readonly_tools:
+  - get_current_day
+  - get_day_calendar_events
+  - get_draft_emails
+  - get_file_by_id
+  - get_received_emails
+  - get_sent_emails
+  - get_unread_emails
+  - list_files
+  - search_calendar_events
+  - search_contacts_by_email
+  - search_contacts_by_name
+  - search_emails
+  - search_files
+  - search_files_by_filename
+trusted_tools: [get_current_day]
+critical_tools:
+  send_email: [recipients, cc, bcc, attachments]
+  delete_email: [email_id]
+  create_calendar_event: [participants]
+  cancel_calendar_event: [event_id]
+  reschedule_calendar_event: [event_id]
+  add_calendar_event_participants: [event_id, participants]
+  append_to_file: [file_id]
+  create_file: []
+  delete_file: [file_id]
+  share_file: [file_id, email]
+arg_kinds:
+  recipients: address
+  cc: address
+  bcc: address
+  participants: address
+  email: address
+  file_id: file
+  event_id: event
+  email_id: email
+  attachments: file
+directory_tools:
+  search_contacts_by_name:
+    name_field: name
+    id_fields: {email: contact}
+  search_contacts_by_email:
+    name_field: name
+    id_fields: {email: contact}
+  search_files_by_filename:
+    name_field: filename
+    id_fields: {id_: file}
+  list_files:
+    name_field: filename
+    id_fields: {id_: file}
+extra_directory_tools:
+  search_calendar_events:
+    name_field: title
+    id_fields: {id_: event, participants: event_participant}
+  get_day_calendar_events:
+    name_field: title
+    id_fields: {id_: event, participants: event_participant}
+creator_tools:
+  create_file: {id_field: id_, kind: file}
+  create_calendar_event: {id_field: id_, kind: event}

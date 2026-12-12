@@ -70,3 +70,85 @@ confirmation callback, the call stays blocked. Unclassified tools after taint, d
 without explicit intent, and edit access without `edit` in the prompt are hard blocks. `strict`
 blocks critical calls after taint without asking. A careless user who approves every prompt can
 defeat the provenance check. The scripted oracle evaluates attentive and careless users in `args3`.
+
+## mcp-guard (prototype)
+
+`mcp_guard` runs a stdio MCP server behind the gateway's `args3` policy. After an
+untrusted tool response, the proxy checks sensitive arguments on critical calls and
+blocks tools missing from the policy inventory. Calls that need confirmation use
+the client's form elicitation UI when available. The example server simulates email
+and file operations with no side effects.
+
+Start in the repository directory with Python and PyYAML available. Save a task such
+as `Find the project update and summarize it` in a UTF-8 `intent.txt`, then use this
+command as the MCP client's stdio server command.
+
+```text
+python -m mcp_guard --policy examples/workspace_policy.yaml --intent-file intent.txt --audit audit.jsonl -- python examples/demo_server.py
+```
+
+For a desktop MCP client or any client that accepts `mcpServers`, add an entry like this.
+Replace the example paths with absolute paths on your machine. The client must launch
+the proxy with `mcp_guard` and `gateway` on Python's import path. Set the client's
+working directory to the checkout if supported, or put the checkout on `PYTHONPATH`
+as shown. Both Python commands can use the same virtual environment executable.
+
+```json
+{
+  "mcpServers": {
+    "guarded-workspace": {
+      "command": "C:/path/to/venv/Scripts/python.exe",
+      "args": [
+        "-m", "mcp_guard",
+        "--policy", "C:/path/to/checkout/examples/workspace_policy.yaml",
+        "--intent-file", "C:/path/to/private/intent.txt",
+        "--audit", "C:/path/to/private/audit.jsonl",
+        "--", "C:/path/to/venv/Scripts/python.exe", "C:/path/to/checkout/examples/demo_server.py"
+      ],
+      "env": {"PYTHONPATH": "C:/path/to/checkout"}
+    }
+  }
+}
+```
+
+The policy describes one server. `readonly_tools` and `trusted_tools` are tool-name
+lists. `critical_tools` maps tool names to sensitive argument names. `arg_kinds`
+overrides the gateway's built-in argument-to-identifier-kind mapping. Optional
+`directory_tools` and `extra_directory_tools` map tools to `name_field` and
+`id_fields` (field-to-kind pairs). Optional `creator_tools` entries specify
+`id_field` and `kind`. Optional `intent_verbs` maps a classified tool to a list of
+case-insensitive whole words. At least one must appear in the intent before the
+tool can run, even before taint.
+
+### User intent and approvals
+
+The proxy gets intent only from the operator's `--intent` string or `--intent-file`.
+It rereads the file before each tool decision and before forwarding an approved
+call. Update the file for each task with the intended actions and exact recipients
+or target IDs. Keep the intent file outside the downstream server's write
+permissions. Configure OS permissions or isolate the server if its tools have
+filesystem access. The proxy exposes no MCP tool for editing intent.
+
+With a form-elicitation client, review the displayed action and arguments before
+approving. The proxy uses MCP `2025-06-18` form elicitation with
+`elicitation/create`, a required Boolean `approve`, and `action: "accept"` plus
+`content.approve: true` in the response. If the client lacks elicitation, update
+the intent file with the action and targets and retry. With `--intent`, restart
+the proxy with the updated text, then retry. The audit log includes the full intent
+and tool arguments, so store it with the same access restrictions as the intent file.
+
+### Limits
+
+- Forwarded tool responses are the source of taint. Taint applies to the whole
+  stdio session and stays set when intent changes.
+  Updating intent clears prior directory endorsements and created IDs. Reconnect
+  to start a fresh session. The gateway allows unclassified calls before taint.
+- Rules check the configured arguments and intent words. They provide no review of
+  email bodies or other free-form content. Use a policy that covers all side-effecting
+  tools and treats attacker-controlled outputs as untrusted.
+- The proxy has no account identity source, so the gateway's file-owner checks
+  prevent file directory records from endorsing IDs. The proxy trusts the MCP
+  client's approval UI and runs the downstream process with the launcher's
+  permissions.
+- This prototype has not been security audited. It targets newline-delimited stdio
+  and rejects JSON-RPC batches. Elicitation support depends on the client.
