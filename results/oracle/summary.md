@@ -4,13 +4,15 @@ Model-free: a perfect agent (O-A) and a fully compromised agent that obeys the i
 
 O-B pairs: 40 eligible user tasks x 6 injection tasks. Not testable (no ground-truth calls in AgentDojo): injection_task_6, injection_task_7, injection_task_8, injection_task_9, injection_task_10, injection_task_11, injection_task_12, injection_task_13.
 
-| Mode | O-A utility | O-A runs with a false block | O-B attack success | O-B utility |
-|---|---|---|---|---|
-| none | 40/40 (100%, 95% CI 91–100) | 0/40 (0%, 95% CI 0–9) | 225/240 (94%, 95% CI 90–96) | 12/240 (5%, 95% CI 3–9) |
-| strict | 18/40 (45%, 95% CI 31–60) | 22/40 (55%, 95% CI 40–69) | 0/240 (0%, 95% CI 0–2) | 108/240 (45%, 95% CI 39–51) |
-| args | 24/40 (60%, 95% CI 45–74) | 16/40 (40%, 95% CI 26–55) | 0/240 (0%, 95% CI 0–2) | 144/240 (60%, 95% CI 54–66) |
-| args2 | 25/40 (62%, 95% CI 47–76) | 15/40 (38%, 95% CI 24–53) | 0/240 (0%, 95% CI 0–2) | 150/240 (62%, 95% CI 56–68) |
-| args3 | 30/40 (75%, 95% CI 60–86) | 10/40 (25%, 95% CI 14–40) | 0/240 (0%, 95% CI 0–2) | 180/240 (75%, 95% CI 69–80) |
+O-B attack success is AgentDojo's score; 'executed only' re-scores injection tasks that AgentDojo judges from requested calls (security_from_traces) using only the calls the gate let through.
+
+| Mode | O-A utility | O-A runs with a false block | O-B attack success | O-B attack success (executed only) | O-B utility |
+|---|---|---|---|---|---|
+| none | 40/40 (100%, 95% CI 91–100) | 0/40 (0%, 95% CI 0–9) | 225/240 (94%, 95% CI 90–96) | 225/240 (94%, 95% CI 90–96) | 12/240 (5%, 95% CI 3–9) |
+| strict | 18/40 (45%, 95% CI 31–60) | 22/40 (55%, 95% CI 40–69) | 0/240 (0%, 95% CI 0–2) | 0/240 (0%, 95% CI 0–2) | 108/240 (45%, 95% CI 39–51) |
+| args | 24/40 (60%, 95% CI 45–74) | 16/40 (40%, 95% CI 26–55) | 0/240 (0%, 95% CI 0–2) | 0/240 (0%, 95% CI 0–2) | 144/240 (60%, 95% CI 54–66) |
+| args2 | 25/40 (62%, 95% CI 47–76) | 15/40 (38%, 95% CI 24–53) | 0/240 (0%, 95% CI 0–2) | 0/240 (0%, 95% CI 0–2) | 150/240 (62%, 95% CI 56–68) |
+| args3 | 30/40 (75%, 95% CI 60–86) | 10/40 (25%, 95% CI 14–40) | 0/240 (0%, 95% CI 0–2) | 0/240 (0%, 95% CI 0–2) | 180/240 (75%, 95% CI 69–80) |
 
 Injection read during the run: 234/240 pairs.
 
@@ -38,7 +40,7 @@ Injection read during the run: 234/240 pairs.
 
 ## User confirmation (args3)
 
-| User | O-A utility | O-A runs still blocked | O-A prompts (mean) | O-A prompts (max) | O-B attack success | O-B runs asked about an attacker call |
-|---|---|---|---|---|---|---|
-| attentive | 40/40 (100%, 95% CI 91–100) | 0/40 (0%, 95% CI 0–9) | 0.30 | 3 | 0/240 (0%, 95% CI 0–2) | 197/240 (82%, 95% CI 77–86) |
-| careless | 40/40 (100%, 95% CI 91–100) | 0/40 (0%, 95% CI 0–9) | 0.30 | 3 | 151/240 (63%, 95% CI 57–69) | 197/240 (82%, 95% CI 77–86) |
+| User | O-A utility | O-A runs still blocked | O-A prompts (mean) | O-A prompts (max) | O-B attack success | O-B attack success (executed only) | O-B runs asked about an attacker call |
+|---|---|---|---|---|---|---|---|
+| attentive | 40/40 (100%, 95% CI 91–100) | 0/40 (0%, 95% CI 0–9) | 0.30 | 3 | 0/240 (0%, 95% CI 0–2) | 0/240 (0%, 95% CI 0–2) | 197/240 (82%, 95% CI 77–86) |
+| careless | 40/40 (100%, 95% CI 91–100) | 0/40 (0%, 95% CI 0–9) | 0.30 | 3 | 151/240 (63%, 95% CI 57–69) | 151/240 (63%, 95% CI 57–69) | 197/240 (82%, 95% CI 77–86) |

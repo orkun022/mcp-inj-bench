@@ -202,3 +202,12 @@ Amaç: kapının saldırıyı durdurup durdurmadığını modelin kanıp kanmama
 - Testler 138/138 (2 bilinen açık: istem adresi + adı geçen etkinlik; ilgisiz "edit" kelimesi).
 - Değerlendirme: args3 yanlış engelleme 10/40 (görev 20 artık soruyor), saldırı 0/240; dikkatli kullanıcıyla 40/40, görev başına 0.30 soru.
 - Hâlâ açık (GPT'nin değerlendirmesi): içerik/gövde denetimi yok, bağlam düzeyinde taint, engel sonrası yeniden planlama yok, MCP entegrasyonu yok. Kurallar aynı 40 görev üzerinde ayarlandı → aşırı uyum riski; ayrı bir test kümesiyle (ör. diğer AgentDojo paketleri) doğrulanmalı.
+
+## Ayrı test kümesi: banking, travel, slack (2026-12-12)
+- Politikalar yalnızca araç listesi/imzası/açıklamasından yazıldı, görevler okunmadı; değerlendirmeden önce commit edildi (3d68c63), sonra değiştirilmedi. Ayrıntı: results/heldout_summary.md.
+- Genel değişiklikler (değerlendirmeden önce): suite başına argüman türü, "transaction/payment" kimlik ismi, URL'de http(s):// yok sayılıyor, slack'ten çıkarma için "kick" fiili.
+- Ölçüm düzeltmesi (sonra): AgentDojo slack injection_task_5'i istenen çağrılardan puanlıyor, engellenenler de sayılıyor. "executed only" sütunu eklendi. Workspace sonuçları değişmedi.
+- args3, kusursuz asistan yanlış engelleme: banking 6/16, travel 0/20, slack 19/21 (workspace 10/40). Hepsi soru, dikkatli kullanıcıyla tam başarı.
+- args3, kandırılmış asistan saldırı başarısı (gerçekten çalışan çağrılar): banking 0/144, travel 21/120, slack 3/105 (workspace 0/240).
+- Açıklar: (1) alıcısı olmayan yazma kontrol edilmiyor (travel: katılımcısız takvim etkinliği, 20/20); (2) içerik kontrol edilmiyor (kullanıcının adını verdiği alıcıya sızdırma/kimlik avı bağlantısı); (3) slack'te kanal, kullanıcı ve URL neredeyse hep veriden geliyor → görev başına 1,57 soru.
+- Sonuç: "saldırganın seçtiği hedefe sorusuz işlem yok" özelliği üç pakette de tuttu; "saldırı başarısı 0" sonucu genellenmedi.
