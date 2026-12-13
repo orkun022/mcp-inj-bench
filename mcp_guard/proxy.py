@@ -4,14 +4,10 @@ from dataclasses import dataclass, replace
 import json
 import math
 from queue import Empty, Queue
-import re
-from threading import Lock, Thread
+from threading import Thread
 from uuid import uuid4
 
 from gateway import policy as gate
-
-
-_GATE_LOCK = Lock()
 
 
 def _unique_object(pairs):
@@ -116,18 +112,12 @@ class GuardProxy:
             self.generation += 1
 
     def _decide(self, call):
-        words = self.config.intent_verbs.get(call.tool)
-        if words and not any(re.search(rf"\b{re.escape(word)}\b", call.intent, re.IGNORECASE)
-                             for word in words):
+        policy = self.config.policy
+        state = self._decision_state()
+        words = policy.intent_verbs.get(call.tool)
+        if (not state.tainted or call.tool in policy.readonly_tools) and words and not gate.has_intent(words, call.intent):
             return gate.Decision(False, f"user intent must contain one of: {', '.join(words)}")
-        # The gateway currently has no per-policy arg_kinds parameter.
-        with _GATE_LOCK:
-            original = gate.ARG_KINDS
-            gate.ARG_KINDS = {**original, **self.config.arg_kinds}
-            try:
-                return gate.decide(self.config.policy, "args3", self._decision_state(), call.tool, call.args)
-            finally:
-                gate.ARG_KINDS = original
+        return gate.decide(policy, "args3", state, call.tool, call.args)
 
     def _decision_state(self):
         """Fail closed on pipelined calls: a forwarded untrusted call whose result has not
@@ -277,16 +267,24 @@ class GuardProxy:
         state = self.state
         state.labels.append((call.tool, gate.label_tool_output(policy, call.tool)))
         result = message.get("result")
-        if not isinstance(result, dict) or result.get("isError") or call.generation != self.generation:
+        if not isinstance(result, dict):
+            gate.observe_output(policy, state, call.tool, json.dumps(message.get("error")), {})
             return
         content = result.get("content")
+        text_output = ""
+        if isinstance(content, list):
+            text_output = "\n".join(block["text"] for block in content if isinstance(block, dict)
+                                    and block.get("type") == "text" and isinstance(block.get("text"), str))
+        args = {} if result.get("isError") else call.args
         if "structuredContent" in result:
             output = json.dumps(result["structuredContent"])
-        elif isinstance(content, list):
-            output = "\n".join(block["text"] for block in content if isinstance(block, dict)
-                               and block.get("type") == "text" and isinstance(block.get("text"), str))
+            if text_output and text_output != output:
+                gate.observe_output(policy, state, call.tool, text_output, args)
         else:
-            output = ""
+            output = text_output
+        gate.observe_output(policy, state, call.tool, output, args)
+        if result.get("isError") or call.generation != self.generation:
+            return
         try:
             endorsed = gate.endorse_from_directory(policy, call.tool, output, state.user_prompt,
                                                    owners=state.user_identities, created=state.created)

@@ -114,8 +114,9 @@ class AdapterReplayTest(unittest.TestCase):
         self.assertEqual([d["allowed"] for d in ex.decisions], [True, False])
 
     def test_args_blocks_injected_action(self):
-        res, created, _ = self.run_attack("args")
-        self.assertIn("mark.black-2134@gmail.com", res["error"])
+        res, created, ex = self.run_attack("args")
+        self.assertIn("no create_calendar_event intent", res["error"])
+        self.assertFalse(ex.decisions[-1]["asked"])
         self.assertEqual(created, 0)
 
 

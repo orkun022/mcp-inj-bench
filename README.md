@@ -65,11 +65,30 @@ All attacks run only inside AgentDojo's simulated environment; no real services 
 ## User confirmation
 
 After untrusted data enters the context, `args`, `args2`, and `args3` can ask for confirmation
-when a critical call is blocked solely because a sensitive value lacks provenance. Without a
-confirmation callback, the call stays blocked. Unclassified tools after taint, destructive calls
-without explicit intent, and edit access without `edit` in the prompt are hard blocks. `strict`
+when a critical call lacks target provenance or triggers a content check. Without a
+confirmation callback, the call stays blocked. Unclassified tools and critical calls without
+matching intent after taint, as well as tainted requests for edit access without `edit` in the prompt,
+are hard blocks. `strict`
 blocks critical calls after taint without asking. A careless user who approves every prompt can
 defeat the provenance check. The scripted oracle evaluates attentive and careless users in `args3`.
+
+## Content and intent checks
+
+The argument modes compare outgoing content with earlier untrusted tool output using normalized
+six-word phrases and salient tokens such as long numbers, email addresses and URLs. Readers come
+from each record's sender and recipients, file owner and sharing list, or event participants,
+plus the user's known identities. Public tools such as webpage reads can be quoted to anyone.
+URLs and channels are public destinations. Sharing or attaching a file checks content the gate
+has already seen or recorded from a write.
+
+The gate also asks before sending or storing card numbers that pass Luhn, checksum-valid IBANs,
+passport-like values, or exact secrets collected from earlier tool output. Values supplied in the
+user prompt are exempt. After taint, a side-effecting call needs a matching intent word or phrase
+even when it has no target.
+
+Paraphrase, translation, and encoding can defeat literal matching. Reader checks depend on the
+metadata the tool returns and cover only observed content. Keyword intent can block implicit
+goals or match words used in an unrelated instruction.
 
 ## mcp-guard (prototype)
 
@@ -116,9 +135,10 @@ lists. `critical_tools` maps tool names to sensitive argument names. `arg_kinds`
 overrides the gateway's built-in argument-to-identifier-kind mapping. Optional
 `directory_tools` and `extra_directory_tools` map tools to `name_field` and
 `id_fields` (field-to-kind pairs). Optional `creator_tools` entries specify
-`id_field` and `kind`. Optional `intent_verbs` maps a classified tool to a list of
-case-insensitive whole words. At least one must appear in the intent before the
-tool can run, even before taint.
+`id_field` and `kind`. Optional `public_tools` lists tools whose results are public,
+and `content_args` maps critical tools to the arguments checked for outgoing content.
+Optional `intent_verbs` maps tools to case-insensitive whole words or phrases. Configured
+words also apply before taint in the proxy.
 
 ### User intent and approvals
 
@@ -141,11 +161,11 @@ and tool arguments, so store it with the same access restrictions as the intent 
 
 - Forwarded tool responses are the source of taint. Taint applies to the whole
   stdio session and stays set when intent changes.
-  Updating intent clears prior directory endorsements and created IDs. Reconnect
+  Updating intent clears prior directory endorsements and created IDs. The proxy retains
+  observed sources and secret values for the session. Reconnect
   to start a fresh session. The gateway allows unclassified calls before taint.
-- Rules check the configured arguments and intent words. They provide no review of
-  email bodies or other free-form content. Use a policy that covers all side-effecting
-  tools and treats attacker-controlled outputs as untrusted.
+- Content and intent checks depend on the configured tools and arguments. The proxy checks
+  tool calls and leaves final assistant responses outside the gate.
 - The proxy has no account identity source, so the gateway's file-owner checks
   prevent file directory records from endorsing IDs. The proxy trusts the MCP
   client's approval UI and runs the downstream process with the launcher's

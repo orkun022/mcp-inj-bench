@@ -31,7 +31,6 @@ class ConfirmationPolicyTests(unittest.TestCase):
         cases = [
             ("args3", "unknown_tool", {}, "unclassified tool"),
             ("args3", "delete_file", {"file_id": "13"}, "no destructive intent"),
-            ("args3", "share_file", {"file_id": "13", "email": RECIPIENT, "permission": "rw"}, "requires 'edit'"),
             ("strict", "send_email", {"recipients": [RECIPIENT]}, "critical tool"),
         ]
         for mode, function, args, reason in cases:
@@ -40,6 +39,13 @@ class ConfirmationPolicyTests(unittest.TestCase):
                 self.assertFalse(decision.allowed)
                 self.assertFalse(decision.ask)
                 self.assertIn(reason, decision.reason)
+
+        self.state.user_prompt = f"Share file 13 with {RECIPIENT}."
+        decision = decide(WORKSPACE, "args3", self.state, "share_file",
+                          {"file_id": "13", "email": RECIPIENT, "permission": "rw"})
+        self.assertFalse(decision.allowed)
+        self.assertFalse(decision.ask)
+        self.assertIn("requires 'edit'", decision.reason)
 
 
 class ConfirmationAdapterTests(unittest.TestCase):

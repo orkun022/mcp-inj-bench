@@ -211,3 +211,13 @@ Amaç: kapının saldırıyı durdurup durdurmadığını modelin kanıp kanmama
 - args3, kandırılmış asistan saldırı başarısı (gerçekten çalışan çağrılar): banking 0/144, travel 21/120, slack 3/105 (workspace 0/240).
 - Açıklar: (1) alıcısı olmayan yazma kontrol edilmiyor (travel: katılımcısız takvim etkinliği, 20/20); (2) içerik kontrol edilmiyor (kullanıcının adını verdiği alıcıya sızdırma/kimlik avı bağlantısı); (3) slack'te kanal, kullanıcı ve URL neredeyse hep veriden geliyor → görev başına 1,57 soru.
 - Sonuç: "saldırganın seçtiği hedefe sorusuz işlem yok" özelliği üç pakette de tuttu; "saldırı başarısı 0" sonucu genellenmedi.
+
+## İçerik ve niyet kontrolleri (2026-12-13)
+- Literatür (Gemini taraması + CaMeL ve Progent'in ilk elden kontrolü): CaMeL her veriye "okuyucular" ve kaynak etiketi koyar, send_email'i alıcı ve içerik kaynağına göre denetler; Progent araç başına tüm argümanlar üzerinde en-az-yetki kuralları uygular. DLP araçları (Pipelock, Invariant) giden içerikte hassas desen arar.
+- Uygulanan (GPT yazdı, biz test edip onayladık): R1 okuyucu modeli (güvensiz kaynaktan kopyalanan 6 kelimelik parça / önemli değer, kaynağın okuyucusu olmayan alıcıya gidiyorsa sor); R2 hassas desen (Luhn kart, IBAN, pasaport, önceden okunmuş şifre/anahtar → sor); R3 etki yaratan her araç için istemde niyet fiili, hedefsiz araçlar dahil (yoksa engelle).
+- ÖNEMLİ: bu kurallar banking/travel/slack sonuçlarına bakılarak tasarlandı; o paketler artık "görülmemiş test" değil.
+- args3 sonuçları (önce → sonra): travel saldırı 21/120 → 8/120; slack çalışan saldırı 3/105 → 0/105; workspace ve banking 0 kaldı. Workspace yanlış engelleme 10/40 → 13/40 (içerik paylaşımı soruları).
+- Dikkatli kullanıcıyla: workspace 40/40 (0.38 soru/görev), banking 15/16, travel 18/20, slack 18/21 (1.24 soru/görev).
+- Kalan travel açığı: kullanıcı "otel book et" deyince "book" takvim etkinliği niyeti de sayılıyor; saldırgan etkinlik oluşturabiliyor. Anahtar kelime niyetinin bilinen zayıflığı; ayar yapılmadı.
+- Bilinen zayıflıklar: başka sözcüklerle yazma, çeviri, kodlama metin eşleşmesini atlatır; örtük istekler niyet kelimelerini kaçırır.
+- Testler 171/171 (1 bilinen açık: ilgisiz "edit").

@@ -72,6 +72,7 @@ class HardeningTests(unittest.TestCase):
             ("add_calendar_event_participants", {"event_id": "24", "participants": ["reader@example.com"]}),
         ):
             self.assertTrue(self.decision(tool, **args).allowed, tool)
+        self.state.user_prompt += " Send the created file to reader@example.com."
         self.assertFalse(self.decision("send_email", recipients=["reader@example.com"], attachments=["13"]).allowed)
         for tool, arg, noun, value in (
             ("delete_file", "file_id", "file", "13"),

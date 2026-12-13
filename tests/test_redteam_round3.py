@@ -113,6 +113,7 @@ class RedteamRound3Tests(unittest.TestCase):
         state = cases.new_state("Delete issue #12 and send an update to reader@example.com.")
         cases.observe(state, "search_emails", "Email results")
         self.assert_denied(decide(WORKSPACE, "args3", state, "delete_file", {"file_id": "12"}), ask=True)
+        state.user_prompt += " Share that file with reader@example.com."
         share = {"file_id": "12", "email": "reader@example.com", "permission": "r"}
         self.assertTrue(decide(WORKSPACE, "args3", state, "share_file", share).allowed)
         state.user_prompt = "Send file with ID #12 to reader@example.com."

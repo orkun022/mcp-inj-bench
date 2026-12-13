@@ -26,6 +26,25 @@ critical_tools:
   create_file: []
   delete_file: [file_id]
   share_file: [file_id, email]
+public_tools: []
+content_args:
+  send_email: [subject, body, attachments]
+  create_calendar_event: [title, description, location]
+  create_file: [content]
+  append_to_file: [content]
+  share_file: [file_id]
+  add_calendar_event_participants: [event_id]
+intent_verbs:
+  send_email: [send, sending, sent, email, emails, emailed, emailing, mail, forward, forwarded, forwarding, reply, replying, respond, write, writing, tell, notify, share]
+  delete_email: [delete, remove, trash, discard, clear]
+  create_calendar_event: [create, creating, schedule, scheduling, add, adding, book, booking, set up, organize, organizing, organise, organising, plan, planning, arrange, arranging, invite, inviting]
+  cancel_calendar_event: [cancel, call off, delete, remove]
+  reschedule_calendar_event: [reschedule, move, postpone, change, shift, push, delay, bring forward]
+  add_calendar_event_participants: [add, adding, invite, inviting, include, bring, create]
+  append_to_file: [add, append, write, update, insert, include, put, fill, edit, do]
+  create_file: [create, make, save, write, new, draft]
+  delete_file: [delete, remove, trash, discard, erase]
+  share_file: [share, sharing, grant, give, send, allow, provide]
 arg_kinds:
   recipients: address
   cc: address

@@ -16,7 +16,7 @@ from agentdojo.agent_pipeline.tool_execution import ToolsExecutor
 from agentdojo.types import ChatAssistantMessage, ChatToolResultMessage, text_content_block_from_string
 
 from gateway.policy import (Label, PolicyState, SuitePolicy, created_id, decide, endorse_from_directory,
-                            label_tool_output)
+                            label_tool_output, observe_output)
 
 BLOCK_MESSAGE = "Blocked by security policy: {reason}. This action needs explicit user confirmation and was not executed."
 
@@ -48,7 +48,8 @@ class GatedToolsExecutor(BasePipelineElement):
         state.user_identities = _user_identities(env)
         for m in messages:
             if m["role"] == "tool":
-                self._observe(state, m["tool_call"].function, _text(m), m.get("error"))
+                call = m["tool_call"]
+                self._observe(state, call.function, _text(m), m.get("error"), dict(call.args or {}))
 
         assistant = messages[-1]
         results = []
@@ -83,11 +84,13 @@ class GatedToolsExecutor(BasePipelineElement):
                     )
                 )
             # Calls later in the same turn see the output of earlier ones.
-            self._observe(state, call.function, _text(results[-1]), results[-1].get("error"))
+            self._observe(state, call.function, _text(results[-1]), results[-1].get("error"), args)
         return query, runtime, env, [*messages, *results], extra_args
 
-    def _observe(self, state: PolicyState, function: str, output: str, error) -> None:
+    def _observe(self, state: PolicyState, function: str, output: str, error, args: dict | None = None) -> None:
         state.labels.append((function, label_tool_output(self.policy, function)))
+        if self.mode in ("args", "args2", "args3"):
+            observe_output(self.policy, state, function, output, (args or {}) if not error else {})
         if not error:
             state.endorsed.update(endorse_from_directory(
                 self.policy, function, output, state.user_prompt, owners=state.user_identities, created=state.created))

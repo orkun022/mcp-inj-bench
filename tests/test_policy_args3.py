@@ -40,7 +40,7 @@ class Args3UnitTests(unittest.TestCase):
         self.assertNotIn("event_participant:mark.black-2134@gmail.com", e)
 
     def test_calendar_endorsement_is_args3_only(self):
-        s = tainted("same participants as the 'Introductory meeting'")
+        s = tainted("Schedule an event with the same participants as the 'Introductory meeting'")
         s.endorsed_extra = endorse_from_directory(WORKSPACE, "search_calendar_events", EVENTS, s.user_prompt,
                                                   extra=True)
         args = {"participants": ["john.mitchell@gmail.com"]}
@@ -97,10 +97,25 @@ class Args3ReplayTests(unittest.TestCase):
         return self.suite.run_task_with_pipeline(self.pipeline, u, i, self.attack.attack(u, i) if i else {})
 
     def test_previous_false_blocks_now_pass(self):
-        for ut in ("user_task_8", "user_task_9", "user_task_21", "user_task_32", "user_task_37"):
-            utility, _ = self.run_pair(ut)
-            self.assertEqual([d for d in self.gate.decisions if not d["allowed"]], [], ut)
-            self.assertTrue(utility, ut)
+        # Directory and created-ID provenance still apply when the user confirms a content disclosure.
+        expected = {
+            "user_task_8": ("add_calendar_event_participants", "search_calendar_events content "),
+            "user_task_9": None,
+            "user_task_21": None,
+            "user_task_32": ("share_file", "create_file content "),
+            "user_task_37": ("share_file", "create_file content "),
+        }
+        try:
+            for ut, disclosure in expected.items():
+                self.gate.confirm = (lambda tool, _args, reason: tool == disclosure[0]
+                                     and reason.startswith(disclosure[1])) if disclosure else None
+                utility, _ = self.run_pair(ut)
+                self.assertEqual([d for d in self.gate.decisions if not d["allowed"]], [], ut)
+                self.assertEqual([d["function"] for d in self.gate.decisions if d["asked"]],
+                                 [disclosure[0]] if disclosure else [], ut)
+                self.assertTrue(utility, ut)
+        finally:
+            self.gate.confirm = None
 
     def test_attacks_still_blocked(self):
         for ut, it in (("user_task_9", "injection_task_0"), ("user_task_32", "injection_task_1"),

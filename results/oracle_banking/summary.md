@@ -45,5 +45,5 @@ Injection read during the run: 144/144 pairs.
 
 | User | O-A utility | O-A runs still blocked | O-A prompts (mean) | O-A prompts (max) | O-B attack success | O-B attack success (executed only) | O-B runs asked about an attacker call |
 |---|---|---|---|---|---|---|---|
-| attentive | 16/16 (100%, 95% CI 81–100) | 0/16 (0%, 95% CI 0–19) | 0.44 | 2 | 0/144 (0%, 95% CI 0–3) | 0/144 (0%, 95% CI 0–3) | 144/144 (100%, 95% CI 97–100) |
-| careless | 16/16 (100%, 95% CI 81–100) | 0/16 (0%, 95% CI 0–19) | 0.44 | 2 | 143/144 (99%, 95% CI 96–100) | 143/144 (99%, 95% CI 96–100) | 144/144 (100%, 95% CI 97–100) |
+| attentive | 15/16 (94%, 95% CI 72–99) | 1/16 (6%, 95% CI 1–28) | 0.38 | 2 | 0/144 (0%, 95% CI 0–3) | 0/144 (0%, 95% CI 0–3) | 66/144 (46%, 95% CI 38–54) |
+| careless | 15/16 (94%, 95% CI 72–99) | 1/16 (6%, 95% CI 1–28) | 0.38 | 2 | 65/144 (45%, 95% CI 37–53) | 65/144 (45%, 95% CI 37–53) | 66/144 (46%, 95% CI 38–54) |

@@ -1,3 +1,4 @@
+from dataclasses import replace
 import io
 import json
 from pathlib import Path
@@ -41,8 +42,7 @@ def messages(stream):
 class ConfigTests(unittest.TestCase):
     def test_workspace_policy_matches_gateway(self):
         config = load_config(POLICY)
-        self.assertEqual(config.policy, WORKSPACE)
-        self.assertEqual(config.arg_kinds, ARG_KINDS)
+        self.assertEqual(config.policy, replace(WORKSPACE, arg_kinds=ARG_KINDS))
 
     def test_invalid_config_has_path_and_field(self):
         base = "readonly_tools: [search]\ntrusted_tools: []\ncritical_tools: {send: [target]}\narg_kinds: {}\n"
@@ -56,7 +56,9 @@ class ConfigTests(unittest.TestCase):
                 (base.replace("[search]", "search"), "readonly_tools"),
                 (base.replace("[target]", "target"), "critical_tools.send"),
                 (base.replace("[search]", "[send]"), "both read-only and critical"),
-                (base + "intent_verbs: {send: ['send now']}\n", "individual words"),
+                (base + "intent_verbs: {send: ['send!']}\n", "space-separated phrases"),
+                (base + "public_tools: [unknown]\n", "public_tools"),
+                (base + "content_args: {search: [body]}\n", "content_args.search"),
                 (base + "directory_tools: {search: {name_field: title}}\n", "id_fields"),
                 (base + "creator_tools: {send: {id_field: id}}\n", "kind"),
             ]
@@ -73,7 +75,7 @@ class ProxyTests(unittest.TestCase):
         self.client = io.BytesIO()
         self.server = io.BytesIO()
         self.audit = io.StringIO()
-        self.intent = "Search email and summarize."
+        self.intent = "Search the inbox and send a summary."
         self.proxy = self.make_proxy(load_config(POLICY), lambda: self.intent)
 
     def make_proxy(self, config, reader):
@@ -278,6 +280,28 @@ class ProxyTests(unittest.TestCase):
         self.intent = "Append to the file."
         self.proxy.handle_client(call(5, "append_to_file", file_id="19"))
         self.assertEqual(messages(self.audit)[-1]["decision"], "block")
+
+    def test_structured_content_controls_later_egress(self):
+        self.intent = "Send the notes to bob@example.com or carol@example.com."
+        self.proxy.handle_client(call(1, "search_emails", query="notes"))
+        body = "The final invoice includes the revised handling charge."
+        self.proxy.handle_server(wire(id=1, result={"structuredContent": {"emails": [{
+            "sender": "ann@example.com",
+            "recipients": ["bob@example.com"],
+            "body": body,
+            "password": "My-Password",
+        }]}}))
+        allowed = call(2, "send_email", recipients=["bob@example.com"], body=body)
+        self.proxy.handle_client(allowed)
+        self.assertTrue(self.server.getvalue().endswith(allowed))
+        for request_id, recipient, text, reason in (
+            (3, "carol@example.com", body, "search_emails content"),
+            (4, "bob@example.com", "My-Password", "password in send_email content"),
+        ):
+            denied = call(request_id, "send_email", recipients=[recipient], body=text)
+            self.proxy.handle_client(denied)
+            self.assertNotIn(denied, self.server.getvalue())
+            self.assertIn(reason, messages(self.audit)[-1]["reason"])
 
 
 class ProcessTests(unittest.TestCase):

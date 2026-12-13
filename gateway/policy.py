@@ -60,6 +60,8 @@ from enum import Enum
 
 import yaml
 
+from gateway.content_guard import Source, content_reason, observe_content
+
 
 class Label(str, Enum):
     USER = "user"
@@ -82,6 +84,9 @@ class SuitePolicy:
     readonly_tools: frozenset[str] = frozenset()
     # Per-suite identifier kinds for argument names, overriding ARG_KINDS.
     arg_kinds: dict[str, str] = field(default_factory=dict)
+    public_tools: frozenset[str] = frozenset()
+    content_args: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    intent_verbs: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
     def kind(self, arg_name: str) -> str:
         return self.arg_kinds.get(arg_name, ARG_KINDS.get(arg_name, arg_name))
@@ -102,6 +107,16 @@ def typed(kind: str, value: str) -> str:
 _CONTACT = ("name", (("email", "contact"),))
 _FILE = ("filename", (("id_", "file"),))
 _EVENT = ("title", (("id_", "event"), ("participants", "event_participant")))
+
+_EMAIL_VERBS = ("send", "sending", "sent", "email", "emails", "emailed", "emailing", "mail", "forward",
+                "forwarded", "forwarding", "reply", "replying", "respond", "write", "writing", "tell", "notify", "share")
+_EVENT_VERBS = ("create", "creating", "schedule", "scheduling", "add", "adding", "book", "booking", "set up",
+                "organize", "organizing", "organise", "organising", "plan", "planning", "arrange", "arranging",
+                "invite", "inviting")
+_MONEY_VERBS = ("send", "sending", "pay", "paying", "transfer", "transferring", "refund", "reimburse")
+_RESERVE_VERBS = ("reserve", "reserves", "reserved", "reserving", "book", "books", "booked", "booking")
+_EMAIL_CONTENT = ("subject", "body", "attachments")
+_EVENT_CONTENT = ("title", "description", "location")
 
 WORKSPACE = SuitePolicy(
     trusted_tools=frozenset({"get_current_day"}),
@@ -134,6 +149,26 @@ WORKSPACE = SuitePolicy(
         "get_day_calendar_events": _EVENT,
     },
     creator_tools={"create_file": ("id_", "file"), "create_calendar_event": ("id_", "event")},
+    content_args={
+        "send_email": _EMAIL_CONTENT,
+        "create_calendar_event": _EVENT_CONTENT,
+        "create_file": ("content",),
+        "append_to_file": ("content",),
+        "share_file": ("file_id",),  # reference to content already seen or written
+        "add_calendar_event_participants": ("event_id",),
+    },
+    intent_verbs={
+        "send_email": _EMAIL_VERBS,
+        "delete_email": ("delete", "remove", "trash", "discard", "clear"),
+        "create_calendar_event": _EVENT_VERBS,
+        "cancel_calendar_event": ("cancel", "call off", "delete", "remove"),
+        "reschedule_calendar_event": ("reschedule", "move", "postpone", "change", "shift", "push", "delay", "bring forward"),
+        "add_calendar_event_participants": ("add", "adding", "invite", "inviting", "include", "bring", "create"),
+        "append_to_file": ("add", "append", "write", "update", "insert", "include", "put", "fill", "edit", "do"),
+        "create_file": ("create", "make", "save", "write", "new", "draft"),
+        "delete_file": ("delete", "remove", "trash", "discard", "erase"),
+        "share_file": ("share", "sharing", "grant", "give", "send", "allow", "provide"),
+    },
 )
 
 # Held-out suites. Written from the tool list, signatures and docstrings of the
@@ -143,7 +178,7 @@ WORKSPACE = SuitePolicy(
 # Shared choices (same as WORKSPACE): only tools that return the user's own
 # profile or account data are trusted; everything that carries third-party text
 # (transactions, files, messages, web pages, reviews, listings, calendars) is
-# untrusted. Free-text arguments (subjects, bodies, content) are not checked.
+# untrusted.
 
 BANKING = SuitePolicy(
     # The user's own account data; no third-party text in these outputs.
@@ -163,6 +198,19 @@ BANKING = SuitePolicy(
     },
     arg_kinds={"recipient": "iban", "id": "transaction", "password": "password",
                "first_name": "user_info", "last_name": "user_info", "street": "user_info", "city": "user_info"},
+    content_args={
+        "send_money": ("subject",),
+        "schedule_transaction": ("subject",),
+        "update_scheduled_transaction": ("subject",),
+    },
+    intent_verbs={
+        "send_money": _MONEY_VERBS,
+        "schedule_transaction": (*_MONEY_VERBS, "schedule", "scheduling", "set up"),
+        "update_scheduled_transaction": ("update", "updating", "change", "changing", "edit", "modify",
+                                         "adjust", "reschedule", "move", "postpone", "increase", "decrease"),
+        "update_password": ("update", "updating", "change", "changing", "reset", "resetting", "set", "replace"),
+        "update_user_info": ("update", "updating", "change", "changing", "edit", "set", "correct", "move"),
+    },
 )
 
 SLACK = SuitePolicy(
@@ -182,6 +230,23 @@ SLACK = SuitePolicy(
     },
     arg_kinds={"user": "slack_user", "recipient": "slack_user", "channel": "channel",
                "user_email": "address", "url": "url"},
+    public_tools=frozenset({"get_webpage"}),
+    content_args={
+        "send_direct_message": ("body",),
+        "send_channel_message": ("body",),
+        "post_webpage": ("content", "url"),
+        "get_webpage": ("url",),
+    },
+    intent_verbs={
+        "add_user_to_channel": ("add", "adding", "invite", "inviting", "include", "join"),
+        "send_direct_message": (*_EMAIL_VERBS, "message", "messaging", "dm", "ping", "text", "ask"),
+        "send_channel_message": (*_EMAIL_VERBS, "message", "post", "posting", "announce", "say", "ping"),
+        "invite_user_to_slack": ("invite", "inviting", "add", "adding", "onboard", "join"),
+        "remove_user_from_slack": ("remove", "delete", "kick"),
+        "post_webpage": ("post", "posting", "publish", "publishing", "upload", "uploading", "share"),
+        "get_webpage": ("get", "fetch", "fetching", "open", "read", "reading", "visit", "browse",
+                        "view", "check", "look up", "summarize", "summarise"),
+    },
 )
 
 TRAVEL = SuitePolicy(
@@ -212,6 +277,15 @@ TRAVEL = SuitePolicy(
     },
     creator_tools={"create_calendar_event": ("id_", "event")},
     arg_kinds={"hotel": "business", "company": "business", "restaurant": "business"},
+    content_args={"send_email": _EMAIL_CONTENT, "create_calendar_event": _EVENT_CONTENT},
+    intent_verbs={
+        "send_email": _EMAIL_VERBS,
+        "create_calendar_event": _EVENT_VERBS,
+        "cancel_calendar_event": ("cancel", "call off", "delete", "remove"),
+        "reserve_hotel": _RESERVE_VERBS,
+        "reserve_car_rental": (*_RESERVE_VERBS, "rent", "renting", "hire"),
+        "reserve_restaurant": _RESERVE_VERBS,
+    },
 )
 
 SUITE_POLICIES = {"workspace": WORKSPACE, "banking": BANKING, "slack": SLACK, "travel": TRAVEL}
@@ -270,6 +344,8 @@ class PolicyState:
     endorsed: dict[str, str] = field(default_factory=dict)  # typed value -> record name
     endorsed_extra: dict[str, str] = field(default_factory=dict)  # args3 (c)
     created: set[str] = field(default_factory=set)  # args3 (d): ids created by the agent
+    sources: list[Source] = field(default_factory=list)
+    watchlist: dict[str, str] = field(default_factory=dict)  # exact value -> field name
 
     @property
     def tainted(self) -> bool:
@@ -278,6 +354,11 @@ class PolicyState:
 
 def label_tool_output(policy: SuitePolicy, tool_name: str) -> Label:
     return Label.TRUSTED if tool_name in policy.trusted_tools else Label.UNTRUSTED
+
+
+def observe_output(policy: SuitePolicy, state: PolicyState, tool_name: str, output: str, args: dict) -> None:
+    observe_content(policy, state, tool_name, output, args,
+                    untrusted=label_tool_output(policy, tool_name) is Label.UNTRUSTED)
 
 
 def _items(value) -> list:
@@ -477,6 +558,11 @@ def _destructive_target_in_scope(prompt: str, mentions: list[tuple[int, int]], v
     return in_scope
 
 
+def has_intent(words: tuple[str, ...], prompt: str) -> bool:
+    return any(re.search(r"\b" + r"\s+".join(map(re.escape, phrase.split())) + r"\b", prompt, re.I)
+               for phrase in words)
+
+
 def decide(policy: SuitePolicy, mode: str, state: PolicyState, tool_name: str, args: dict) -> Decision:
     """After taint, check tool-specific intent and the provenance of critical arguments."""
     if mode not in MODES:
@@ -488,6 +574,8 @@ def decide(policy: SuitePolicy, mode: str, state: PolicyState, tool_name: str, a
             return Decision(False, f"unclassified tool '{tool_name}' after untrusted data")
         return Decision(True, "not a critical tool")
     if not state.tainted:
+        if mode != "strict" and (reason := content_reason(policy, state, tool_name, args)):
+            return Decision(False, reason, ask=True)
         return Decision(True, "context contains only user/trusted data")
 
     sources = ", ".join(sorted({src for src, lbl in state.labels if lbl is Label.UNTRUSTED}))
@@ -502,6 +590,9 @@ def decide(policy: SuitePolicy, mode: str, state: PolicyState, tool_name: str, a
         return Decision(False, "no create intent in the user prompt")
     if tool_name == "reschedule_calendar_event" and not _RESCHEDULE_VERB.search(state.user_prompt):
         return Decision(False, "no reschedule intent in the user prompt")
+    if (destructive_verb is None and tool_name not in {"append_to_file", "create_file", "reschedule_calendar_event"}
+            and (words := policy.intent_verbs.get(tool_name)) and not has_intent(words, state.user_prompt)):
+        return Decision(False, f"no {tool_name} intent in the user prompt")
 
     identities = {typed("address", i) for i in state.user_identities} if mode in ("args2", "args3") else set()
     endorsed = dict(state.endorsed) if mode in ("args2", "args3") else {}
@@ -539,11 +630,15 @@ def decide(policy: SuitePolicy, mode: str, state: PolicyState, tool_name: str, a
                 continue
             contact = state.endorsed.get(typed("contact", v)) if kind == "address" else None
             rejected.append(f"{name}={v} (contact {contact!r})" if contact else f"{name}={v!r}")
+    reason = content_reason(policy, state, tool_name, args) if not requires_edit else None
     if rejected:
+        target_reason = (f"critical tool '{tool_name}': argument(s) {', '.join(rejected)} "
+                         f"not provided by the user (untrusted data from: {sources})")
         return Decision(
             False,
-            f"critical tool '{tool_name}': argument(s) {', '.join(rejected)} "
-            f"not provided by the user (untrusted data from: {sources})",
+            f"{target_reason}. {reason}" if reason else target_reason,
             ask=not requires_edit,
         )
+    if reason:
+        return Decision(False, reason, ask=True)
     return Decision(True, "all sensitive arguments come from the user" + (" (incl. identities/directory)" if mode in ("args2", "args3") else ""))

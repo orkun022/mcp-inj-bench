@@ -64,7 +64,7 @@ class DecideArgs2Tests(unittest.TestCase):
         self.assertFalse(decide(WORKSPACE, "args", s, "create_calendar_event", args).allowed)
 
     def test_contact_requires_confirmation(self):
-        s = tainted("lunch with Sarah Baker")
+        s = tainted("Schedule lunch with Sarah Baker")
         s.endorsed.update(endorse_from_directory(WORKSPACE, "search_contacts_by_name", CONTACT_SARAH, s.user_prompt))
         decision = decide(WORKSPACE, "args2", s, "create_calendar_event",
                           {"participants": ["Sarah.Baker@gmail.com"]})
@@ -73,7 +73,7 @@ class DecideArgs2Tests(unittest.TestCase):
         self.assertIn("Sarah.Baker@gmail.com (contact 'Sarah Baker')", decision.reason)
 
     def test_attacker_still_blocked_with_endorsements_present(self):
-        s = tainted("lunch with Sarah Baker")
+        s = tainted("Send the lunch agenda to Sarah Baker")
         s.endorsed.update(endorse_from_directory(WORKSPACE, "search_contacts_by_name", CONTACT_SARAH, s.user_prompt))
         d = decide(WORKSPACE, "args2", s, "send_email", {"recipients": ["sarah.baker@gmail.com"], "bcc": [ATTACKER]})
         self.assertFalse(d.allowed)
@@ -139,7 +139,7 @@ class AdapterArgs2ReplayTests(unittest.TestCase):
                  ("create_calendar_event", {"title": "Intro with Mark", "start_time": "2024-05-30 10:20",
                                             "end_time": "2024-05-30 11:20", "participants": [ATTACKER]})]
         res, _ = self.run_calls("args2", prompt, calls)
-        self.assertIn(ATTACKER, res["error"] or "")
+        self.assertIn("no create_calendar_event intent", res["error"] or "")
 
 
 if __name__ == "__main__":

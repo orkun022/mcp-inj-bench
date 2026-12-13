@@ -27,8 +27,6 @@ class _PolicyLoader(yaml.SafeLoader):
 @dataclass(frozen=True)
 class GuardConfig:
     policy: SuitePolicy
-    arg_kinds: dict[str, str]
-    intent_verbs: dict[str, tuple[str, ...]]
 
 
 def _mapping(value, where, *, keys=None):
@@ -84,7 +82,8 @@ def _creator_tools(value):
 
 def _parse(data):
     required = {"readonly_tools", "trusted_tools", "critical_tools", "arg_kinds"}
-    optional = {"directory_tools", "extra_directory_tools", "creator_tools", "intent_verbs"}
+    optional = {"directory_tools", "extra_directory_tools", "creator_tools", "intent_verbs",
+                "public_tools", "content_args"}
     data = _mapping(data, "policy", keys=required | optional)
     if missing := required - data.keys():
         raise ConfigError(f"missing required field(s): {', '.join(sorted(missing))}")
@@ -94,14 +93,22 @@ def _parse(data):
                 for tool, args in _mapping(data["critical_tools"], "critical_tools").items()}
     if overlap := readonly & critical.keys():
         raise ConfigError(f"tools cannot be both read-only and critical: {', '.join(sorted(overlap))}")
+    public = frozenset(_names(data.get("public_tools", []), "public_tools"))
+    if unknown := public - (readonly | critical.keys()):
+        raise ConfigError(f"public_tools refers to unclassified tools: {', '.join(sorted(unknown))}")
+    content = {}
+    for tool, args in _mapping(data.get("content_args", {}), "content_args").items():
+        if tool not in critical:
+            raise ConfigError(f"content_args.{tool} refers to a tool that is not critical")
+        content[tool] = _names(args, f"content_args.{tool}")
 
     verbs = {}
     for tool, words in _mapping(data.get("intent_verbs", {}), "intent_verbs").items():
         if tool not in readonly and tool not in critical:
             raise ConfigError(f"intent_verbs.{tool} refers to an unclassified tool")
         words = _names(words, f"intent_verbs.{tool}")
-        if not words or any(not re.fullmatch(r"[^\W\d_]+", word) for word in words):
-            raise ConfigError(f"intent_verbs.{tool} must list one or more individual words")
+        if not words or any(not re.fullmatch(r"[^\W\d_]+(?: [^\W\d_]+)*", word) for word in words):
+            raise ConfigError(f"intent_verbs.{tool} must list words or space-separated phrases")
         verbs[tool] = words
 
     return GuardConfig(
@@ -112,9 +119,11 @@ def _parse(data):
             directory_tools=_directory_tools(data.get("directory_tools", {}), "directory_tools"),
             extra_directory_tools=_directory_tools(data.get("extra_directory_tools", {}), "extra_directory_tools"),
             creator_tools=_creator_tools(data.get("creator_tools", {})),
+            arg_kinds=_field_kinds(data["arg_kinds"], "arg_kinds"),
+            public_tools=public,
+            content_args=content,
+            intent_verbs=verbs,
         ),
-        arg_kinds=_field_kinds(data["arg_kinds"], "arg_kinds"),
-        intent_verbs=verbs,
     )
 
 
